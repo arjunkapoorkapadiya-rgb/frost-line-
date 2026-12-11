@@ -1,0 +1,90 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "FROSTGUARD operator, responder, volunteer, or citizen profile",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "name": { "type": "string", "description": "Full display name" },
+        "email": { "type": "string", "format": "email", "description": "Account email address" },
+        "role": {
+          "type": "string",
+          "enum": ["citizen", "responder", "volunteer", "administrator"],
+          "description": "Operational role in FROSTGUARD"
+        },
+        "district": { "type": "string", "description": "Assigned municipal winter district" },
+        "updatedAt": { "type": "string", "description": "ISO timestamp" }
+      },
+      "required": ["uid", "name", "email", "role"]
+    },
+    "WinterIncident": {
+      "title": "WinterIncident",
+      "description": "Reported winter emergency incident in FROSTGUARD",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique incident ID (e.g. FG-2041)" },
+        "title": { "type": "string", "description": "Concise incident title" },
+        "category": { "type": "string", "description": "Winter hazard category" },
+        "severity": {
+          "type": "string",
+          "enum": ["low", "moderate", "high", "critical"],
+          "description": "Severity tier"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "under_review", "verified", "assigned", "in_progress", "resolved"],
+          "description": "Operational verification and dispatch status"
+        },
+        "locationName": { "type": "string", "description": "Street intersection or landmark" },
+        "lat": { "type": "number", "description": "Latitude" },
+        "lng": { "type": "number", "description": "Longitude" },
+        "description": { "type": "string", "description": "Detailed hazard report" },
+        "reporterId": { "type": "string", "description": "UID or demo ID of reporter" },
+        "reporterName": { "type": "string", "description": "Display name of reporter" },
+        "createdAt": { "type": "string", "description": "ISO submission timestamp" }
+      },
+      "required": ["id", "title", "category", "severity", "status", "locationName", "lat", "lng", "description", "reporterId", "createdAt"]
+    },
+    "AssistanceRequest": {
+      "title": "AssistanceRequest",
+      "description": "Community mutual-aid request for snow clearing, medical transport, or warming supplies",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique request ID" },
+        "residentName": { "type": "string", "description": "Resident requesting mutual aid" },
+        "category": { "type": "string", "description": "Mutual aid type" },
+        "urgency": {
+          "type": "string",
+          "enum": ["routine", "priority", "urgent"],
+          "description": "Urgency classification"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "matched", "in_progress", "completed"],
+          "description": "Volunteer fulfillment state"
+        },
+        "locationName": { "type": "string", "description": "Address or sector" },
+        "notes": { "type": "string", "description": "Special instructions or vulnerability notes" },
+        "requesterUid": { "type": "string", "description": "UID of requester" },
+        "assignedVolunteerName": { "type": "string", "description": "Matched volunteer name" },
+        "createdAt": { "type": "string", "description": "ISO timestamp" }
+      },
+      "required": ["id", "residentName", "category", "urgency", "status", "locationName", "notes", "requesterUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated FROSTGUARD user profiles and role records"
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/WinterIncident" },
+      "description": "Synchronized winter emergency incidents across EOC and citizen views"
+    },
+    "/assistanceRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/AssistanceRequest" },
+      "description": "Community mutual-aid requests and volunteer dispatches"
+    }
+  }
+}

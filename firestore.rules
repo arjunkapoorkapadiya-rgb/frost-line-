@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    // Collection: users/{userId}
+    //   - uid: string (required, matches userId)
+    //   - name: string (required, 1..80 chars)
+    //   - email: string (required, valid email)
+    //   - role: 'citizen' | 'responder' | 'volunteer' | 'administrator' (required)
+    //   - district: string (optional, <= 60 chars)
+    //   - updatedAt: string (optional, <= 40 chars)
+    //
+    // Collection: incidents/{incidentId}
+    //   - id: string (required, <= 40 chars)
+    //   - title: string (required, 1..140 chars)
+    //   - category: string (required, 1..60 chars)
+    //   - severity: 'low' | 'moderate' | 'high' | 'critical' (required)
+    //   - status: 'submitted' | 'under_review' | 'verified' | 'assigned' | 'in_progress' | 'resolved' (required)
+    //   - locationName: string (required, 1..140 chars)
+    //   - lat: number (required, -90..90)
+    //   - lng: number (required, -180..180)
+    //   - description: string (required, 1..1200 chars)
+    //   - reporterId: string (required, matches auth.uid on create)
+    //   - reporterName: string (optional, <= 80 chars)
+    //   - createdAt: string (required, <= 40 chars)
+    //
+    // Collection: assistanceRequests/{requestId}
+    //   - id: string (required, <= 40 chars)
+    //   - residentName: string (required, 1..80 chars)
+    //   - category: string (required, 1..60 chars)
+    //   - urgency: 'routine' | 'priority' | 'urgent' (required)
+    //   - status: 'open' | 'matched' | 'in_progress' | 'completed' (required)
+    //   - locationName: string (required, 1..140 chars)
+    //   - notes: string (required, <= 800 chars)
+    //   - requesterUid: string (required, matches auth.uid on create)
+    //   - assignedVolunteerName: string (optional, <= 80 chars)
+    //   - createdAt: string (required, <= 40 chars)
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'administrator') ||
+          (request.auth.token.email == "chinmaylahoti33@gmail.com" && request.auth.token.email_verified == true)
+        );
+    }
+
+    function isResponderOrAdmin() {
+      return isAdmin() ||
+        (isAuthenticated() &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'responder');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'role', 'district', 'updatedAt']) &&
+        data.uid is string && data.uid == userId &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 80 &&
+        isValidEmail(data.email) &&
+        data.role in ['citizen', 'responder', 'volunteer', 'administrator'] &&
+        (!('district' in data) || (data.district is string && data.district.size() <= 60)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 40));
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'severity', 'status', 'locationName', 'lat', 'lng', 'description', 'reporterId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'title', 'category', 'severity', 'status', 'locationName', 'lat', 'lng', 'description', 'reporterId', 'reporterName', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 40 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 140 &&
+        data.category is string && data.category.size() > 0 && data.category.size() <= 60 &&
+        data.severity in ['low', 'moderate', 'high', 'critical'] &&
+        data.status in ['submitted', 'under_review', 'verified', 'assigned', 'in_progress', 'resolved'] &&
+        data.locationName is string && data.locationName.size() > 0 && data.locationName.size() <= 140 &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.description is string && data.description.size() > 0 && data.description.size() <= 1200 &&
+        data.reporterId is string && data.reporterId.size() > 0 && data.reporterId.size() <= 80 &&
+        (!('reporterName' in data) || (data.reporterName is string && data.reporterName.size() <= 80)) &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 40;
+    }
+
+    function isValidAssistanceRequest(data) {
+      return data.keys().hasAll(['id', 'residentName', 'category', 'urgency', 'status', 'locationName', 'notes', 'requesterUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'residentName', 'category', 'urgency', 'status', 'locationName', 'notes', 'requesterUid', 'assignedVolunteerName', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 40 &&
+        data.residentName is string && data.residentName.size() > 0 && data.residentName.size() <= 80 &&
+        data.category is string && data.category.size() > 0 && data.category.size() <= 60 &&
+        data.urgency in ['routine', 'priority', 'urgent'] &&
+        data.status in ['open', 'matched', 'in_progress', 'completed'] &&
+        data.locationName is string && data.locationName.size() > 0 && data.locationName.size() <= 140 &&
+        data.notes is string && data.notes.size() <= 800 &&
+        data.requesterUid is string && data.requesterUid.size() > 0 && data.requesterUid.size() <= 80 &&
+        (!('assignedVolunteerName' in data) || (data.assignedVolunteerName is string && data.assignedVolunteerName.size() <= 80)) &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 40;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() &&
+        isOwner(userId) &&
+        isValidUserProfile(request.resource.data, userId) &&
+        (request.resource.data.role in ['citizen', 'volunteer'] || isAdmin());
+      allow update: if isAuthenticated() &&
+        isValidUserProfile(request.resource.data, userId) &&
+        (
+          (isOwner(userId) && request.resource.data.role == resource.data.role) ||
+          isAdmin()
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /incidents/{incidentId} {
+      allow read: if true;
+      allow create: if isAuthenticated() &&
+        isValidIncident(request.resource.data) &&
+        request.resource.data.reporterId == request.auth.uid &&
+        (request.resource.data.status == 'submitted' || isResponderOrAdmin());
+      allow update: if isAuthenticated() &&
+        isValidIncident(request.resource.data) &&
+        request.resource.data.reporterId == resource.data.reporterId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        (
+          isResponderOrAdmin() ||
+          (request.auth.uid == resource.data.reporterId && request.resource.data.status == resource.data.status)
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /assistanceRequests/{requestId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        isValidAssistanceRequest(request.resource.data) &&
+        request.resource.data.requesterUid == request.auth.uid;
+      allow update: if isAuthenticated() &&
+        isValidAssistanceRequest(request.resource.data) &&
+        request.resource.data.requesterUid == resource.data.requesterUid &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAdmin() || (isAuthenticated() && resource.data.requesterUid == request.auth.uid);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
