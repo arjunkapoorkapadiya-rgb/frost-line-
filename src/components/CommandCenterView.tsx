@@ -23,6 +23,7 @@ import { GoogleMapsCommandLayer } from './GoogleMapsCommandLayer';
 interface CommandCenterViewProps {
   viewMode: 'overview' | 'incidents';
   currentUser: UserProfile;
+  authToken?: string | null;
   incidents: IncidentRecord[];
   resources: EmergencyResource[];
   assistanceRequests: AssistanceRequest[];
@@ -82,6 +83,7 @@ const ALL_SEVERITIES: IncidentSeverity[] = ['Low', 'Moderate', 'High', 'Critical
 export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   viewMode,
   currentUser,
+  authToken,
   incidents,
   resources,
   assistanceRequests,
@@ -131,10 +133,14 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   // Calibrated Decisions API (gemini-decision-1) & Embeddings Similarity (gemini-embedding-2) in Page 02
   const [calibratedDecision, setCalibratedDecision] = useState<{
     model: string;
-    lifeSafetyEscalation: { answer: string; pYes: number; pNo: number };
-    dispatchRouting: { recommendedUnit: string; probabilities: Record<string, number> };
-    severityRubric: { mostLikelyScore: number; expectedScore: number; scaleLabel: string };
+    method?: 'gemini_decisions_api' | 'rule_based_triage';
+    isCalibratedProbability?: boolean;
+    unavailableReason?: string;
+    lifeSafetyEscalation: { answer: string; pYes: number | null; pNo: number | null; label?: string };
+    dispatchRouting: { recommendedUnit: string; probabilities: Record<string, number> | null };
+    severityRubric: { mostLikelyScore: number; expectedScore: number | null; scaleLabel: string };
   } | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const [decisionLoading, setDecisionLoading] = useState(false);
 
   const [semanticMatches, setSemanticMatches] = useState<{
@@ -242,10 +248,14 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
   const handleRunCalibratedTriage = async () => {
     if (!activeIncident) return;
     setDecisionLoading(true);
+    setDecisionError(null);
     try {
       const res = await fetch('/api/decisions/triage', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({
           title: activeIncident.title,
           category: activeIncident.category,
@@ -255,11 +265,16 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
         }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        setDecisionError(data.error || 'Responder or Administrator role required for triage analysis.');
+        setCalibratedDecision(null);
+        return;
+      }
       if (data?.lifeSafetyEscalation) {
         setCalibratedDecision(data);
       }
     } catch {
-      // handled gracefully
+      setDecisionError('Unable to reach Decisions Triage API.');
     } finally {
       setDecisionLoading(false);
     }
@@ -271,13 +286,18 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
     try {
       const res = await fetch('/api/embeddings/match', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({
           queryText: `${activeIncident.category} ${activeIncident.title} ${activeIncident.description} ${activeIncident.locationName}`,
+          lat: activeIncident.lat,
+          lng: activeIncident.lng,
         }),
       });
       const data = await res.json();
-      if (data?.matches) {
+      if (res.ok && data?.matches) {
         setSemanticMatches(data);
       }
     } catch {
@@ -627,8 +647,20 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                       </div>
                     </div>
 
+                    {decisionError && (
+                      <div
+                        role="alert"
+                        className="p-2.5 bg-[#fbf3f4] border border-[#c31c2e] rounded text-[11px] text-[#c31c2e]"
+                      >
+                        {decisionError}
+                      </div>
+                    )}
+
                     {calibratedDecision && (
                       <div className="p-2.5 bg-[#f9f9f7] border border-[#d6d7d9] rounded space-y-1.5 font-mono text-[11px]">
+                        <div className="text-[10px] text-[#3d4551]">
+                          Engine: {calibratedDecision.model}
+                        </div>
                         <div className="flex items-center justify-between text-[#1b1b1b]">
                           <span>
                             Life-Safety Escalation:{' '}
@@ -639,13 +671,19 @@ export const CommandCenterView: React.FC<CommandCenterViewProps> = ({
                                   : 'text-[#3d6317]'
                               }
                             >
-                              {calibratedDecision.lifeSafetyEscalation.answer.toUpperCase()} (P=
-                              {(calibratedDecision.lifeSafetyEscalation.pYes * 100).toFixed(1)}%)
+                              {calibratedDecision.lifeSafetyEscalation.answer.toUpperCase()}
+                              {calibratedDecision.lifeSafetyEscalation.pYes !== null
+                                ? ` (P=${(
+                                    calibratedDecision.lifeSafetyEscalation.pYes * 100
+                                  ).toFixed(1)}%)`
+                                : ' (Rule-Based — Non-Probabilistic)'}
                             </strong>
                           </span>
                           <span className="text-[#3d4551]">
-                            Rubric Score: {calibratedDecision.severityRubric.expectedScore.toFixed(2)}
-                            /4.00
+                            Rubric:{' '}
+                            {calibratedDecision.severityRubric.expectedScore !== null
+                              ? `${calibratedDecision.severityRubric.expectedScore.toFixed(2)}/4.00`
+                              : `Level ${calibratedDecision.severityRubric.mostLikelyScore}/4`}
                           </span>
                         </div>
                         <div className="text-[#1b1b1b]">

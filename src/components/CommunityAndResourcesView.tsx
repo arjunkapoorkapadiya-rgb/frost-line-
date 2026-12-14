@@ -22,6 +22,7 @@ import { LeafletCommandMap } from './LeafletCommandMap';
 
 interface CommunityAndResourcesViewProps {
   currentUser: UserProfile;
+  authToken?: string | null;
   activeTab: 'community' | 'resources' | 'alerts';
   assistanceRequests: AssistanceRequest[];
   resources: EmergencyResource[];
@@ -84,6 +85,7 @@ const SHELTER_PHRASEBOOK: Record<
 
 export const CommunityAndResourcesView: React.FC<CommunityAndResourcesViewProps> = ({
   currentUser,
+  authToken,
   activeTab,
   assistanceRequests,
   resources,
@@ -155,25 +157,38 @@ export const CommunityAndResourcesView: React.FC<CommunityAndResourcesViewProps>
     const textToSpeak =
       (customText && customText.trim()) ||
       broadcastMsg.trim() ||
-      'FROSTGUARD Emergency Bulletin: North Commons Warming and Microgrid Hub is open 24 hours with 111 heated berths and medical backup power.';
+      'Frostline Emergency Bulletin: Verify local warming center openings and follow winter carbon monoxide safety guidelines.';
     setTtsLoading(true);
     setTtsStatus(null);
     try {
       const res = await fetch('/api/audio/broadcast-tts', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({ text: textToSpeak, voiceName: 'Kore' }),
       });
       const data = await res.json();
-      setTtsStatus(`${data.engine}: Audio broadcast synthesized`);
+      if (!res.ok) {
+        setTtsStatus(data.error || 'Unable to synthesize broadcast audio.');
+        return;
+      }
+      setTtsStatus(`${data.engine}${data.unavailableReason ? ` (${data.unavailableReason})` : ''}`);
       if (data.audioBase64) {
-        await playPcm24kBase64(data.audioBase64);
+        const mime = data.mimeType || 'audio/wav';
+        if (mime.includes('wav') || mime.includes('mpeg') || mime.includes('ogg')) {
+          const audio = new Audio(`data:${mime};base64,${data.audioBase64}`);
+          await audio.play();
+        } else {
+          await playPcm24kBase64(data.audioBase64);
+        }
       } else if ('speechSynthesis' in window) {
         const utter = new SpeechSynthesisUtterance(textToSpeak);
         window.speechSynthesis.speak(utter);
       }
     } catch {
-      setTtsStatus('Acoustic broadcast fallback ready');
+      setTtsStatus('Unable to reach acoustic broadcast server endpoint.');
     } finally {
       setTtsLoading(false);
     }
@@ -188,8 +203,15 @@ export const CommunityAndResourcesView: React.FC<CommunityAndResourcesViewProps>
       return;
     }
 
+    if (!authToken) {
+      setLiveStatusNote('Authentication required before opening live shelter interpreter stream.');
+      return;
+    }
+
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws/live-translate?source=en&target=${targetLang}`;
+    const wsUrl = `${proto}//${window.location.host}/ws/live-translate?source=en&target=${encodeURIComponent(
+      targetLang
+    )}&token=${encodeURIComponent(authToken)}`;
     try {
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
@@ -219,7 +241,7 @@ export const CommunityAndResourcesView: React.FC<CommunityAndResourcesViewProps>
             }
           } else if (msg.type === 'error') {
             setLiveStatusNote(
-              `Using Instant Shelter Phrasebook Fallback (${SHELTER_PHRASEBOOK[targetLang].label})`
+              `Live translation unavailable (${msg.message || 'provider error'}). Showing static reference phrasebook (${SHELTER_PHRASEBOOK[targetLang].label}) — NOT a live translation.`
             );
             setLiveInputTranscript(SHELTER_PHRASEBOOK[targetLang].en);
             setLiveOutputTranscript(SHELTER_PHRASEBOOK[targetLang].translated);
@@ -231,16 +253,15 @@ export const CommunityAndResourcesView: React.FC<CommunityAndResourcesViewProps>
       };
 
       ws.onerror = () => {
+        setLiveStatusNote(
+          `Live interpreter WebSocket unavailable. Showing static reference phrasebook (${SHELTER_PHRASEBOOK[targetLang].label}) — NOT a live translation.`
+        );
         setLiveInputTranscript(SHELTER_PHRASEBOOK[targetLang].en);
         setLiveOutputTranscript(SHELTER_PHRASEBOOK[targetLang].translated);
-        setLiveStatusNote(
-          `Instant Shelter Intake Translation Active (${SHELTER_PHRASEBOOK[targetLang].label})`
-        );
         setLiveSessionActive(false);
       };
     } catch {
-      setLiveInputTranscript(SHELTER_PHRASEBOOK[targetLang].en);
-      setLiveOutputTranscript(SHELTER_PHRASEBOOK[targetLang].translated);
+      setLiveStatusNote('Unable to open WebSocket connection for live translation.');
       setLiveSessionActive(false);
     }
   };

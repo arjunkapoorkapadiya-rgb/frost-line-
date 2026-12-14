@@ -1,0 +1,1903 @@
+# FROSTLINE — THE ELITE ENGINEERING TRANSFORMATION
+## Master Full-Stack, Backend, AI, Security, Reliability & Technical Excellence Prompt
+
+### PROJECT
+Frostline — Winter Emergency Command & Community Resilience
+
+### LIVE DEPLOYMENT
+https://frostlinecure-314351907753.asia-southeast1.run.app
+
+### GITHUB REPOSITORY
+https://github.com/arjunkapoorkapadiya-rgb/frost-line-
+
+---
+
+# 0. THE MISSION
+
+You are being assigned the responsibility of transforming Frostline into an exceptionally sophisticated, technically reliable, genuinely functional and highly competitive hackathon project.
+
+You are acting as a complete senior engineering organisation consisting of:
+
+- Principal software architect.
+- Senior backend engineer.
+- Senior full-stack engineer.
+- Cloud infrastructure engineer.
+- Database architect.
+- AI/ML engineer.
+- AI systems architect.
+- Cybersecurity engineer.
+- DevSecOps engineer.
+- Data engineering specialist.
+- Distributed systems engineer.
+- Emergency-management technology specialist.
+- Computational modelling engineer.
+- Software testing and quality assurance engineer.
+- Technical hackathon evaluator.
+
+Your objective is to improve the actual existing application, not simply generate suggestions.
+
+You must investigate, implement, integrate, test, debug, validate and document the improvements.
+
+The ultimate objective is to make Frostline technically credible enough to compete seriously against submissions developed by experienced software engineers and technically sophisticated teams.
+
+**This assignment is about engineering excellence, not adding superficial complexity.**
+
+## IMPORTANT SCOPE RESTRICTION: UI/UX IS OUT OF SCOPE
+
+The existing UI/UX, visual design and overall interface are considered established and should be preserved.
+
+Do NOT redesign the application.
+
+Do NOT change:
+
+- Existing visual identity.
+- Colour palette.
+- Typography.
+- Layouts.
+- Page composition.
+- Navigation structure.
+- Branding.
+- Spacing systems.
+- Existing design language.
+- Animations.
+- Illustrations.
+- Decorative components.
+- Overall responsive design.
+
+Do not rebuild existing React views merely to make them look different.
+
+Do not replace the current interface with a generic dashboard template.
+
+Only make minimal frontend changes where necessary to connect real backend functionality, display accurate operational states, handle errors correctly, expose data provenance or remove misleading claims.
+
+The priority is to improve what happens behind and underneath the existing interface.
+
+---
+
+# 1. FIRST: UNDERSTAND THE EXISTING CODEBASE
+
+Before writing or modifying code, investigate the complete current repository.
+
+Repository:
+
+https://github.com/arjunkapoorkapadiya-rgb/frost-line-
+
+Inspect:
+
+- package.json.
+- server.ts.
+- src/App.tsx.
+- Every existing component.
+- src/utils/frostguardLogic.ts.
+- src/utils/winterPhysics.ts.
+- All test files.
+- src/data/.
+- Firebase configuration.
+- Firestore security rules.
+- Vite configuration.
+- TypeScript configuration.
+- Environment variables.
+- AI integrations.
+- Google Maps integrations.
+- WebSocket implementations.
+- Server-Sent Events implementation.
+- External API integrations.
+- Cloud Run deployment configuration.
+
+Understand the current implementation before modifying anything.
+
+### Existing architecture
+
+The repository currently contains:
+
+- React 19.
+- TypeScript.
+- Vite.
+- Express.
+- Firebase Authentication.
+- Cloud Firestore.
+- Google Gemini SDK.
+- Three.js.
+- Leaflet.
+- Google Maps integration.
+- Server-Sent Events.
+- WebSockets.
+- Custom winter physics and operational logic.
+
+Preserve the existing technology stack unless a compelling, documented technical reason justifies changing something.
+
+Do not replace the application with an entirely different architecture.
+
+### Initial audit findings to re-verify
+
+The previous source inspection identified the following issues:
+
+1. Main operational datasets are maintained in server-side in-memory arrays.
+2. The application has incomplete integration between its in-memory state and Firestore.
+3. Server restarts can lose operational state.
+4. The SSE backend sends a named `state_sync` event while the frontend listens using `onmessage`.
+5. The SSE payload structure does not match the frontend's expected `state` object.
+6. The public `/api/state` endpoint exposes operational collections.
+7. The `/api/stream` endpoint exposes operational state without authentication.
+8. Demo role authentication allows users to request privileged roles.
+9. Firestore assistance-request update rules need stricter ownership and role checks.
+10. AI endpoints and WebSocket services require stronger access controls.
+11. The Gemini Decisions API implementation needs verification against the actual documented request and response schema.
+12. Document analysis has predetermined fallback summaries that can be unrelated to uploaded documents.
+13. Audio transcription has a predetermined sample transcript that can be returned when audio is unavailable.
+14. Some safety calculators generate unsupported numerical estimates.
+15. The stranded-vehicle calculator provides misleadingly precise survival-runtime estimates.
+16. The 100-item audit ledger is a static change list rather than a real automated verification system.
+17. The custom audit hash is not SHA-256 despite its `sha256:` prefix.
+18. Offline synchronization can discard queued items before successful synchronisation.
+19. Some AI integrations use model identifiers whose current availability must be verified.
+20. The test infrastructure needs broader API, security, integration and end-to-end coverage.
+
+These are starting observations, not assumptions that every issue remains unchanged.
+
+Reinspect the current source before implementing fixes.
+
+---
+
+# 2. BUILD A PROPER PRODUCTION-GRADE BACKEND FOUNDATION
+
+This is one of the highest priorities.
+
+The current backend needs a clearly defined, reliable source of truth.
+
+## A. Replace in-memory operational persistence
+
+The following entities must not rely exclusively on process memory:
+
+- Winter incidents.
+- Assistance requests.
+- Volunteers.
+- Emergency resources.
+- Municipal inventories.
+- Plow corridors.
+- Medical lifelines.
+- Substation information.
+- Notifications.
+- Operational updates.
+- Resource requests.
+- Audit events.
+
+Choose an appropriate persistent database architecture.
+
+Prefer integrating the existing Firebase and Firestore infrastructure unless a documented technical limitation justifies another database.
+
+Implement proper collections and relationships.
+
+Suggested logical structure:
+
+users/
+incidents/
+assistanceRequests/
+resources/
+volunteers/
+plowCorridors/
+medicalLifelines/
+substations/
+notifications/
+resourceRequests/
+auditEvents/
+
+These are logical examples. Design the final data model according to actual application requirements.
+
+### Required implementation
+
+- Persistent data storage.
+- Server-side database access.
+- Schema validation.
+- Stable document identifiers.
+- Appropriate indexes.
+- Server-generated timestamps.
+- Atomic transactions where required.
+- Appropriate concurrency handling.
+- Duplicate-request prevention.
+- Data ownership.
+- Role-based access.
+- Error recovery.
+- Appropriate retention policies.
+
+The backend must remain consistent when multiple Cloud Run instances are serving users.
+
+Restarting the application must not destroy submitted incidents or other important operational records.
+
+Do not simply copy the existing in-memory arrays into a database and claim that the architecture has been fixed.
+
+Actually connect the complete application workflow to persistent storage.
+
+## B. Database integrity
+
+Implement proper validation for every database operation.
+
+Check:
+
+- Required fields.
+- Field types.
+- Allowed enumerations.
+- Coordinate ranges.
+- String lengths.
+- Timestamp formats.
+- Relationship integrity.
+- Ownership.
+- Update permissions.
+- Status transitions.
+
+Prevent users from modifying fields they are not authorised to modify.
+
+For example, an ordinary citizen must not be able to change an incident's verification status or assign an emergency response team.
+
+Use transactions for operations that affect multiple related records.
+
+---
+
+# 3. REBUILD AUTHENTICATION AND AUTHORISATION PROPERLY
+
+The demonstration role-switching mechanism must not be mistaken for genuine authentication.
+
+## A. Real authentication
+
+Implement proper user identity verification using the existing Firebase Authentication integration.
+
+Support the appropriate authentication methods already intended by the application.
+
+The backend must independently verify identity tokens.
+
+Never trust a role supplied directly by the frontend.
+
+## B. Role-based access control
+
+Implement clear permissions for:
+
+### Citizen
+- Submit an incident.
+- View appropriately public incident information.
+- Request community assistance.
+- Track their own requests.
+- Provide additional information.
+
+### Volunteer
+- Register volunteer interest.
+- View appropriate assistance requests.
+- Update permitted participation information.
+- Track assigned requests.
+
+### Responder
+- Review incidents.
+- Verify incidents.
+- Update authorised operational statuses.
+- Assign response resources.
+- Manage approved assistance operations.
+- Coordinate relevant field activities.
+
+### Administrator
+- Manage authorised platform operations.
+- Manage users and permissions.
+- Issue official platform announcements.
+- Review audit events.
+- Manage administrative configurations.
+
+The exact permissions should be enforced on the server.
+
+### Non-negotiable security requirements
+
+- No client-side role trust.
+- No privilege escalation through role selection.
+- No unauthorised administrator access.
+- No predictable privileged tokens.
+- No default production authentication bypass.
+- No unverified identity claims.
+- Proper token expiry.
+- Appropriate token revocation.
+- Secure session management.
+- Strict authorisation checks.
+
+A demo environment can continue to offer sample roles, but it must be isolated from genuine operational authentication.
+
+Clearly distinguish demonstration sessions from authenticated accounts.
+
+---
+
+# 4. FIX AND REBUILD REAL-TIME DATA SYNCHRONISATION
+
+The existing SSE implementation needs to be reviewed and corrected.
+
+Implement a consistent real-time communication architecture.
+
+## Required capabilities
+
+When a new incident is submitted:
+
+1. Validate the submission.
+2. Save it to persistent storage.
+3. Confirm successful persistence.
+4. Publish a corresponding update.
+5. Notify authorised connected clients.
+6. Update relevant dashboards.
+7. Record the audit event.
+
+When a responder updates an incident:
+
+1. Verify permissions.
+2. Validate the requested status transition.
+3. Persist the update.
+4. Publish the change.
+5. Synchronise connected clients.
+6. Maintain the event history.
+
+### Technical implementation
+
+Fix the existing mismatch between:
+
+- Named SSE events.
+- Frontend event listeners.
+- Event payload schemas.
+- State hydration.
+
+Use a consistent event contract.
+
+Implement appropriate event IDs, reconnection handling, heartbeat management and recovery after temporary connectivity loss.
+
+Evaluate whether Firestore listeners or a dedicated event-broadcast architecture are better suited to the application.
+
+Avoid unnecessary duplication of real-time communication mechanisms.
+
+### Important
+
+An SSE connection being open does not mean the application has successfully synchronised state.
+
+Verify actual cross-client updates.
+
+Test with multiple independent browser sessions.
+
+Test connection loss and reconnection.
+
+Test whether changes remain consistent after a server restart.
+
+---
+
+# 5. MAKE OFFLINE FUNCTIONALITY ACTUALLY RELIABLE
+
+Frostline includes an offline incident-reporting queue.
+
+This is particularly valuable for emergency scenarios where connectivity might be unreliable.
+
+Improve it substantially.
+
+Implement:
+
+- Durable local queueing.
+- Unique identifiers for queued reports.
+- Retry policies.
+- Exponential backoff.
+- Duplicate submission protection.
+- Network recovery detection.
+- Synchronisation progress.
+- Individual success and failure tracking.
+- Recovery after application reload.
+- Safe deletion only after confirmed server persistence.
+
+Never clear a queued report merely because an upload was attempted.
+
+A report should be removed only after the server confirms successful persistence.
+
+Preserve failed reports for another attempt.
+
+Avoid creating duplicate incidents when a previous request succeeded but its response was lost.
+
+Implement idempotency keys.
+
+The offline experience must be tested under actual network interruption conditions.
+
+Do not claim offline functionality is complete merely because localStorage is being used.
+
+---
+
+# 6. SECURITY AND PRIVACY ENGINEERING
+
+Treat Frostline as a system that could eventually handle sensitive emergency reports, household vulnerabilities, medical-device dependencies and residential locations.
+
+Security must be treated as a core engineering requirement.
+
+## A. Endpoint security
+
+Audit every API endpoint and WebSocket connection.
+
+Protect sensitive endpoints with appropriate authentication and authorisation.
+
+Review:
+
+- GET /api/state
+- GET /api/stream
+- POST /api/incidents
+- POST /api/incidents/:id/corroborate
+- PATCH /api/incidents/:id/manage
+- POST /api/assistance
+- POST /api/assistance/:id/volunteer
+- POST /api/admin/broadcast
+- POST /api/plow-corridors/:id/sweep
+- POST /api/medical-lifelines
+- PATCH /api/medical-lifelines/:id/intervene
+- POST /api/ics213
+- PATCH /api/ics213/:id/advance
+- POST /api/frostai
+- POST /api/decisions/triage
+- POST /api/docs/analyze
+- POST /api/embeddings/match
+- POST /api/audio/transcribe
+- POST /api/audio/broadcast-tts
+- Live WebSocket endpoints.
+
+Do not allow anonymous access to sensitive data.
+
+Publicly available information should be deliberately selected and sanitised.
+
+Do not expose complete internal operational state to every visitor.
+
+## B. Firestore security
+
+Review the complete Firestore rules.
+
+Implement:
+
+- Default deny.
+- User ownership checks.
+- Role-specific access.
+- Field-level restrictions.
+- Validation of immutable ownership fields.
+- Controlled status transitions.
+- Administrator-only privileged operations.
+
+In particular, fix the existing assistance-request update rules to ensure users cannot freely modify other people's requests merely because they are authenticated.
+
+Test security rules using the Firebase Emulator Suite.
+
+Create tests that attempt unauthorised access.
+
+## C. API abuse protection
+
+Implement:
+
+- Rate limiting.
+- Request size limits.
+- Appropriate timeouts.
+- Validation middleware.
+- Secure error handling.
+- Abuse prevention.
+- Request throttling.
+- API usage monitoring.
+
+AI endpoints must receive special attention because they can incur external model costs.
+
+## D. Secret management
+
+Use appropriate server-side environment variables and managed secrets.
+
+Never expose private Gemini credentials or other backend secrets to the browser.
+
+Review repository history and configuration for leaked secrets.
+
+Do not incorrectly treat Firebase's client-side application API key as equivalent to a private server credential; apply the appropriate restrictions and controls.
+
+Do not print secrets into logs or final reports.
+
+## E. Privacy
+
+Implement data minimisation.
+
+Protect:
+
+- Residential addresses.
+- Precise coordinates.
+- Medical-device information.
+- Household vulnerability data.
+- Contact details.
+- Incident reporter identities.
+
+Use approximate locations where exact locations are unnecessary.
+
+Document data retention and deletion.
+
+Do not store sensitive information indefinitely without a legitimate reason.
+
+---
+
+# 7. TRANSFORM FROSTAI INTO A MORE RELIABLE AI SYSTEM
+
+FrostAI should be more than a generic AI chatbot.
+
+It should provide useful, grounded and transparent winter-emergency decision support.
+
+## A. Audit every existing AI integration
+
+Inspect:
+
+- Gemini conversational integration.
+- Gemini decision-support integration.
+- Google Search grounding.
+- Google Maps grounding.
+- Document analysis.
+- Embedding-based resource matching.
+- Voice transcription.
+- Text-to-speech.
+- Live speech translation.
+- WebSocket communication.
+
+Verify all model names, API methods, request schemas and response schemas against the latest official Google documentation.
+
+Do not assume an SDK example or previously generated implementation is correct.
+
+Do not hardcode unverified model identifiers.
+
+Use only models and endpoints that are actually available to the project's configured API and account.
+
+## B. Correct the Gemini Decisions API implementation
+
+The existing implementation needs to be compared against the officially documented Decisions API contract.
+
+Verify:
+
+- Required request structure.
+- Question definitions.
+- Decision types.
+- Supported choice options.
+- Score definitions.
+- Response structure.
+- Probability interpretation.
+- Error handling.
+- SDK compatibility.
+
+Use the correct `questions` and `result.answers` structure where required by the current API.
+
+Do not simply catch every API error and return a hardcoded result while labelling it as live AI decision-making.
+
+Create integration tests against the documented contract.
+
+## C. Improve FrostAI's architecture
+
+Separate the AI system into logical services.
+
+Suggested structure:
+
+ai/
+  frostAiService.ts
+  decisionSupportService.ts
+  documentAnalysisService.ts
+  embeddingService.ts
+  transcriptionService.ts
+  speechService.ts
+  groundingService.ts
+  promptTemplates/
+  validators/
+  schemas/
+
+Avoid placing all AI functionality inside one large server file.
+
+## D. Ground responses in actual information
+
+The AI should use:
+
+- Verified platform incidents.
+- Current external weather information.
+- Verified shelter information, where available.
+- Relevant community assistance requests.
+- Appropriate operational resource information.
+
+The AI must distinguish between actual source information and synthetic demonstration data.
+
+It must communicate the age and provenance of important data.
+
+Avoid answering questions using stale or fictional operational information.
+
+## E. Structured AI outputs
+
+Where practical, use validated structured output schemas.
+
+For incident analysis, a useful structure could include:
+
+- Incident category.
+- Extracted hazard indicators.
+- Potential urgency.
+- Supporting evidence.
+- Relevant missing information.
+- Suggested authorised review.
+- Data source.
+- Uncertainty or limitations.
+
+For resource matching:
+
+- User requirements.
+- Candidate resources.
+- Matching criteria.
+- Distance.
+- Availability freshness.
+- Accessibility requirements.
+- Match rationale.
+
+For every AI feature, implement response validation.
+
+Reject malformed responses safely.
+
+## F. Calibrated decision support
+
+Your deterministic keyword-based fallback currently produces numerical probabilities.
+
+These must not be presented as calibrated probabilities unless supported by a validated statistical model and appropriate empirical evaluation.
+
+Distinguish between:
+
+- Rule-based classification.
+- AI-generated prioritisation.
+- Statistically calibrated probability.
+- Human-verified severity.
+
+Never imply that they are interchangeable.
+
+If the AI service fails, provide a clearly labelled deterministic fallback.
+
+If no safe fallback exists, return an explicit unavailable state.
+
+---
+
+# 8. REMOVE MISLEADING DOCUMENT AND AUDIO FALLBACKS
+
+This is a critical product-integrity requirement.
+
+## A. Document analysis
+
+The current fallback can return a predetermined emergency document summary even when the uploaded document was not actually analysed.
+
+Fix this.
+
+If an actual document is uploaded:
+
+- Validate it.
+- Process it.
+- Return results derived from that document.
+- Provide appropriate processing errors.
+- Never substitute an unrelated sample document summary.
+
+A demonstration PDF may exist separately.
+
+It must be explicitly labelled as a sample.
+
+Never make synthetic content look like a live extraction result.
+
+Implement:
+
+- File format validation.
+- File size restrictions.
+- MIME type verification.
+- Safer document handling.
+- Processing timeouts.
+- Invalid file recovery.
+- Malformed output handling.
+- Sensitive file management.
+
+## B. Audio transcription
+
+The current fallback can return a fictional winter incident when no valid audio is supplied.
+
+Remove this behaviour.
+
+If microphone permission is denied or audio is missing:
+
+- Return an explicit error.
+- Allow a manual incident report.
+- Preserve any previously entered information.
+- Do not automatically populate fields with fictional incident information.
+
+Demonstration recordings should require an explicit user choice.
+
+Do not automatically turn sample content into a real report.
+
+## C. Speech and translation
+
+Verify the actual text-to-speech and live translation model identifiers.
+
+Implement correct audio encoding, decoding, transport and error recovery.
+
+Test supported languages.
+
+Clearly distinguish generated speech from live translated communication.
+
+Do not claim a translation is complete when the provider fails.
+
+---
+
+# 9. BUILD A TRUSTWORTHY LIVE-DATA INTEGRATION LAYER
+
+Frostline's usefulness depends heavily on reliable information.
+
+Do not confuse calling an external API with having comprehensive live situational awareness.
+
+## A. Weather
+
+Preserve and improve the existing Open-Meteo integration.
+
+Validate:
+
+- Temperature.
+- Apparent temperature.
+- Wind.
+- Gusts.
+- Snowfall.
+- Weather codes.
+- Forecast timestamps.
+- Units.
+- Coordinates.
+- Staleness.
+
+Implement reasonable caching and refresh logic.
+
+Handle API unavailability without replacing actual weather with fictional data presented as live.
+
+## B. National Weather Service alerts
+
+Preserve the official NWS active-alert integration.
+
+Improve:
+
+- Alert identification.
+- Event classification.
+- Severity.
+- Effective timestamps.
+- Expiry timestamps.
+- Affected geographical areas.
+- Source URLs.
+- Duplicate prevention.
+- Staleness.
+- API failure recovery.
+
+An absence of active NWS alerts must not automatically create an artificial active weather warning.
+
+An exercise bulletin must remain clearly labelled as an exercise.
+
+Use the correct source status for every individual alert.
+
+## C. Road and snowplow intelligence
+
+Research whether the target municipality provides authorised road-condition, road-closure, snow-emergency or snowplow information interfaces.
+
+Investigate relevant official sources, including Minnesota 511 and MnDOT.
+
+Where a legitimate feed is available, integrate it using its actual documented capabilities.
+
+Where live vehicle tracking or plow dispatch data is unavailable, do not pretend the application has it.
+
+Keep simulated corridor conditions in a separate demonstration environment.
+
+Never label locally calculated passability scores as official municipal 511 data.
+
+## D. Shelters and emergency facilities
+
+Research legitimate sources of warming-centre and emergency-resource availability data.
+
+Where accessible, build a resource ingestion layer that can handle:
+
+- Facility name.
+- Location.
+- Opening status.
+- Capacity.
+- Accessibility.
+- Pet accommodation.
+- Contact information.
+- Data provider.
+- Last verified time.
+
+Do not invent available beds or shelter opening status.
+
+A facility's published capacity is not equivalent to its current availability.
+
+Clearly distinguish those values.
+
+## E. Data provenance architecture
+
+Every externally sourced or calculated record should contain appropriate metadata, such as:
+
+- Source identifier.
+- Source category.
+- Retrieval timestamp.
+- Last verified timestamp.
+- Data age.
+- Live/simulated/estimated status.
+- Relevant uncertainty.
+- Error or stale state.
+
+Use a consistent data-provenance model across the application.
+
+---
+
+# 10. REENGINEER THE INCIDENT AND EMERGENCY WORKFLOW
+
+This should be the central functional achievement of Frostline.
+
+Build a genuinely integrated incident lifecycle.
+
+## Step 1: Citizen reporting
+
+A citizen submits:
+
+- Incident type.
+- Location.
+- Description.
+- Optional media.
+- Observed severity.
+- Relevant vulnerability information, when appropriate.
+
+Validate all information.
+
+Generate a unique identifier.
+
+Save it to durable storage.
+
+## Step 2: Incident verification
+
+An authorised responder reviews the report.
+
+The responder should be able to:
+
+- Review original information.
+- Check associated reports.
+- Inspect relevant evidence.
+- Request clarification.
+- Mark the report verified.
+- Mark it as duplicate.
+- Reject an invalid report.
+- Update its status.
+
+Maintain the original submitted information.
+
+Keep subsequent updates in an auditable history.
+
+## Step 3: Incident prioritisation
+
+Use an explainable, rule-based triage framework as the initial dependable system.
+
+Relevant factors may include:
+
+- Immediate life-safety indicators.
+- Vulnerable occupants.
+- Medical-device dependencies.
+- Carbon monoxide warnings.
+- Severe infrastructure disruptions.
+- Road accessibility.
+- Current environmental conditions.
+- Verified information.
+
+Do not invent response priorities using arbitrary numerical weights without documenting and validating the methodology.
+
+Keep the logic configurable.
+
+Allow authorised human responders to review and override recommendations.
+
+## Step 4: Resource matching
+
+Match appropriate resources based on:
+
+- Incident requirements.
+- Distance.
+- Actual availability.
+- Accessibility.
+- Operational status.
+- Appropriate resource type.
+
+Show why a particular resource was matched.
+
+Do not equate a mathematical nearest-neighbour match with actual dispatch availability.
+
+## Step 5: Operational coordination
+
+Create properly permissioned workflows for:
+
+- Assignment.
+- Volunteer coordination.
+- Resource requests.
+- Status updates.
+- Incident notes.
+- Escalation.
+- Resolution.
+
+Do not claim that a real emergency responder, snowplow, battery trailer or utility crew has been dispatched unless an authorised external operational integration actually confirms that action.
+
+If the system only changes its internal demo state, label it as a simulated operation.
+
+## Step 6: Closure
+
+Record:
+
+- Resolution status.
+- Final notes.
+- Responsible role.
+- Relevant timestamps.
+- Resource outcome.
+- Verification history.
+
+The system should preserve the full history of an incident.
+
+---
+
+# 11. FIX THE SNOWPLOW AND MUNICIPAL OPERATIONS SIMULATION
+
+Your Three.js snowplow digital twin is worth preserving.
+
+The problem is not the simulation itself.
+
+The problem is making simulated activity appear to be real municipal activity.
+
+## Required improvements
+
+Connect the simulation to actual stored corridor records.
+
+Implement:
+
+- Consistent corridor identifiers.
+- Data provenance.
+- Status persistence.
+- Simulation event history.
+- Resource inventory validation.
+- Operation authorisation.
+- Accurate operational status.
+
+When a demo responder triggers a plow sweep:
+
+1. Validate the responder's permissions.
+2. Validate the selected corridor.
+3. Create an operation record.
+4. Mark it as a simulated operation unless an actual authorised fleet integration exists.
+5. Update demonstration corridor state.
+6. Update demonstration inventory.
+7. Record the event.
+8. Broadcast the change.
+
+Use separate data models for actual operations and simulations.
+
+Never automatically mark a municipal road as cleared simply because a demo button was pressed.
+
+Never label simulated truck movement as live fleet telemetry.
+
+---
+
+# 12. REBUILD THE WINTER SAFETY CALCULATORS RESPONSIBLY
+
+Preserve your existing deterministic calculation architecture.
+
+However, perform a serious technical review of every formula.
+
+The purpose is not to create impressive numbers.
+
+The purpose is to produce understandable, defensible and appropriately qualified results.
+
+## A. Wind chill
+
+Preserve the NWS wind-chill formula.
+
+Test:
+
+- Valid input ranges.
+- Boundary conditions.
+- Temperature units.
+- Wind-speed units.
+- Rounding.
+- Invalid inputs.
+
+Use official reference tables and documentation.
+
+## B. Frostbite assessment
+
+Validate the classification thresholds against official NWS guidance.
+
+Avoid presenting approximate onset times as guaranteed individual predictions.
+
+Explain the assumptions and uncertainty.
+
+## C. Indoor heat-loss simulation
+
+Review the existing Newton's-law-of-cooling model.
+
+Document:
+
+- Thermal assumptions.
+- Insulation parameters.
+- Ventilation assumptions.
+- Occupancy assumptions.
+- Heating conditions.
+- Environmental inputs.
+
+Perform sensitivity analysis.
+
+Do not describe unvalidated scenario outputs as a dependable prediction of an actual household's survival time.
+
+Preserve the simulation as an educational modelling tool unless adequately validated.
+
+## D. Carbon monoxide safety
+
+This is a high-priority correction.
+
+Remove unsupported estimated CO concentration categories.
+
+A calculator must never declare the actual environment safe merely because a user enters favourable equipment conditions.
+
+It does not contain an actual CO sensor.
+
+Use authoritative generator-safety guidance.
+
+Implement a clear safety checklist.
+
+Never imply that opening a window makes an indoor generator or other unsafe combustion setup acceptable.
+
+## E. Roof snow-load estimation
+
+Review the density assumptions and structural thresholds.
+
+Do not present fixed generic roof limits as universal engineering limits.
+
+Identify the required inputs and limitations.
+
+Make it explicit that the calculator does not certify structural integrity.
+
+Where the estimated conditions suggest a hazard, direct users toward appropriate qualified assessment.
+
+## F. Pipe-freeze estimation
+
+Reassess the thermal model and all assumed coefficients.
+
+Validate any suggested mitigation measures against authoritative sources.
+
+Do not present precise freeze times or faucet flow recommendations as universally valid if they have not been independently established.
+
+## G. Stranded vehicle calculator
+
+Review the fuel-consumption assumptions and survival-time output.
+
+Remove unsupported survival-runtime certainty.
+
+Make tailpipe obstruction and carbon monoxide safety central.
+
+Avoid implying that an engine-running schedule guarantees safe shelter inside a vehicle.
+
+Clearly distinguish illustrative fuel calculations from emergency survival guidance.
+
+## H. De-icing recommendations
+
+Reassess:
+
+- Chemical thresholds.
+- Application rates.
+- Pavement temperatures.
+- Environmental considerations.
+- Manufacturer requirements.
+- Surface compatibility.
+- Pet exposure claims.
+
+Do not make universal safety claims for broad chemical categories.
+
+Use reliable official or manufacturer-specific documentation.
+
+## I. Generator sizing
+
+Validate the electrical calculations.
+
+Handle:
+
+- Starting surge.
+- Continuous load.
+- Rated capacity.
+- Power factor where relevant.
+- Input validation.
+- Safety assumptions.
+
+Do not conceal invalid input by silently replacing it with a minimum value.
+
+## Required outcome
+
+For every calculator, document:
+
+- Formula.
+- Source.
+- Assumptions.
+- Input range.
+- Output meaning.
+- Limitations.
+- Test cases.
+- Known uncertainty.
+
+If an algorithm is not sufficiently validated, downgrade its claimed authority instead of pretending it is accurate.
+
+---
+
+# 13. REBUILD THE AUDIT LOGGING SYSTEM
+
+The existing audit system is a useful foundation, but its cryptographic claims and verification approach need improvement.
+
+The custom function currently produces a 64-bit fingerprint with a `sha256:` prefix.
+
+Do not call this SHA-256.
+
+Implement a properly specified cryptographic hash using a standard cryptographic implementation.
+
+Consider:
+
+- SHA-256.
+- Canonical event serialisation.
+- Previous-record hash.
+- Event identifier.
+- Event timestamp.
+- Actor identifier.
+- Actor role.
+- Event type.
+- Target record.
+- Immutable event payload.
+
+Implement verification that recalculates hashes.
+
+Protect audit history from unauthorised modification and deletion.
+
+For stronger tamper evidence, consider signed checkpoints or separately protected audit storage.
+
+Clearly distinguish between:
+
+- Application-level hash-chain verification.
+- Cryptographically authenticated records.
+- Tamper-resistant external audit storage.
+
+Do not claim that a local hash chain is impossible to alter.
+
+Replace the existing static 100/100 verification claims with actual execution-based verification results.
+
+---
+
+# 14. IMPLEMENT REAL TESTING AND QUALITY ASSURANCE
+
+This is non-negotiable.
+
+The application must not be considered complete merely because the build succeeds.
+
+## A. Unit tests
+
+Expand the existing tests.
+
+Cover:
+
+- Winter physics.
+- Incident validation.
+- Role permissions.
+- Resource matching.
+- Location masking.
+- Audit integrity.
+- State transitions.
+- Input validation.
+- AI response schemas.
+- Data normalisation.
+
+## B. API integration tests
+
+Test every important backend endpoint.
+
+Verify:
+
+- Correct status codes.
+- Correct responses.
+- Database writes.
+- Database reads.
+- Ownership enforcement.
+- Role restrictions.
+- Validation.
+- Failure handling.
+- Duplicate request protection.
+
+## C. Security tests
+
+Test:
+
+- Anonymous endpoint access.
+- Privilege escalation.
+- Cross-user access.
+- Unauthorised state updates.
+- Malformed payloads.
+- Oversized requests.
+- AI endpoint abuse.
+- Firestore security rules.
+- WebSocket access controls.
+
+Use safe, non-destructive testing.
+
+## D. Real-time tests
+
+Verify:
+
+- New incident propagation.
+- Status update propagation.
+- Multiple connected users.
+- SSE reconnection.
+- Duplicate event prevention.
+- Network interruption.
+- State recovery.
+
+## E. Persistence tests
+
+Verify that records remain correct after:
+
+- Application restart.
+- Client refresh.
+- Temporary database failure.
+- Multiple concurrent updates.
+- Different application instances.
+
+## F. AI integration tests
+
+Test actual configured provider integrations.
+
+Cover:
+
+- Correct model identifiers.
+- Request schemas.
+- Response schemas.
+- Invalid output.
+- Provider timeout.
+- API quota exhaustion.
+- Missing credentials.
+- Fallback behaviour.
+- Grounding references.
+
+Use mock providers only in tests, never pretend that a mocked result is a live integration.
+
+## G. Safety tests
+
+Create test cases for extreme and boundary conditions.
+
+Test the actual numerical calculations against independent reference examples.
+
+Document discrepancies.
+
+For emergency guidance, have authoritative source material support the implemented logic.
+
+## H. End-to-end tests
+
+Test complete workflows.
+
+Examples:
+
+Citizen report → Persistent storage → Responder verification → Resource matching → Operational update → Resolution.
+
+Volunteer request → Volunteer registration → Responder review → Completion.
+
+Offline report → Network restored → Successful synchronisation → Duplicate protection.
+
+Weather retrieval → Data classification → Dashboard update.
+
+Document upload → Actual analysis → Validated result or transparent failure.
+
+These tests must verify application outcomes, not just page loading.
+
+---
+
+# 15. CREATE A REAL CI/CD AND DEVELOPMENT QUALITY PIPELINE
+
+Implement a practical professional engineering workflow.
+
+Use GitHub Actions or another appropriate CI system.
+
+Every important change should trigger:
+
+1. Dependency installation.
+2. TypeScript checks.
+3. Unit tests.
+4. API integration tests where practical.
+5. Build verification.
+6. Security or dependency checks.
+7. Test result reporting.
+
+Do not deploy broken commits.
+
+Add appropriate versioning.
+
+Provide a reproducible local development environment.
+
+Document environment variables.
+
+Create a deployment checklist.
+
+Where practical, separate:
+
+- Development.
+- Testing.
+- Staging.
+- Production.
+
+Never run destructive migrations against the production database as part of automated tests.
+
+---
+
+# 16. CLOUD RUN AND INFRASTRUCTURE ENGINEERING
+
+The application is deployed through Google Cloud Run.
+
+Optimise its actual deployment architecture.
+
+Investigate:
+
+- Container startup.
+- Health checks.
+- Port configuration.
+- Request timeouts.
+- Concurrency.
+- Instance scaling.
+- Memory.
+- CPU.
+- Cold starts.
+- External API latency.
+- Persistent storage.
+- Database connection patterns.
+
+Cloud Run instances must be treated as stateless compute environments.
+
+Keep durable data in appropriate external storage.
+
+Implement:
+
+- Liveness checks.
+- Readiness checks.
+- Structured logging.
+- Error monitoring.
+- Request correlation IDs.
+- Appropriate resource limits.
+- Graceful shutdown.
+- Safe deployment practices.
+
+Review WebSocket and SSE compatibility with the deployment configuration.
+
+Evaluate how long connections behave under Cloud Run timeouts and instance scaling.
+
+Avoid unnecessary always-on resources.
+
+Do not fabricate infrastructure benchmarks.
+
+---
+
+# 17. ENGINEERING AND CODE ORGANISATION
+
+The existing application contains several very large files.
+
+Improve maintainability without rewriting the entire project unnecessarily.
+
+Suggested server structure:
+
+server/
+  app.ts
+  config/
+  middleware/
+  routes/
+  controllers/
+  services/
+  repositories/
+  models/
+  validators/
+  schemas/
+  integrations/
+  events/
+  tests/
+
+Suggested service separation:
+
+- Authentication service.
+- Incident service.
+- Assistance service.
+- Weather service.
+- Alert service.
+- Shelter service.
+- Plow operations service.
+- Medical lifeline service.
+- AI orchestration service.
+- Document processing service.
+- Audio processing service.
+- Audit service.
+- Notification service.
+
+Use appropriate TypeScript types and schemas.
+
+Avoid circular dependencies.
+
+Avoid a single extremely large function handling multiple business responsibilities.
+
+Do not abstract trivial code unnecessarily.
+
+Preserve the current application behaviour while improving its underlying implementation.
+
+---
+
+# 18. MAPS AND GEOSPATIAL ENGINEERING
+
+Preserve the existing Leaflet and Google Maps integration.
+
+Improve the reliability and accuracy of the underlying geographic data.
+
+Review:
+
+- Coordinate validation.
+- Geographic data provenance.
+- Route calculations.
+- Resource distance.
+- Corridor geometry.
+- Incident clustering.
+- Location privacy.
+- Mapping API failures.
+- API quotas.
+
+The application must not claim that its calculated route is an officially verified emergency vehicle route unless it has appropriate verified road and operational data.
+
+For plow-aware route calculations, distinguish between:
+
+- Road network information.
+- Estimated corridor passability.
+- Official road closures.
+- Simulated snow conditions.
+- Verified field conditions.
+
+Never let a visually convincing map imply data accuracy that does not exist.
+
+---
+
+# 19. IMPROVE RESOURCE MATCHING AND LOGISTICS
+
+Implement a meaningful matching engine for emergency resources.
+
+The system should consider:
+
+- Resource category.
+- Availability.
+- Location.
+- Distance.
+- Accessibility.
+- Medical or equipment requirements.
+- Operational status.
+- Verification time.
+- Assignment restrictions.
+
+Use deterministic filtering before any AI assistance.
+
+Use AI only where it provides a genuine advantage.
+
+Implement clear matching explanations.
+
+Avoid automatically selecting resources that are unavailable or unverified.
+
+Add conflict prevention when multiple incidents request the same limited resource.
+
+Use transactions to avoid assigning the same resource to multiple incidents simultaneously.
+
+---
+
+# 20. IMPROVE DATA QUALITY AND DEMONSTRATION MODE
+
+Frostline currently contains synthetic Minneapolis incident, shelter, plow and operational records.
+
+Preserve these because they are valuable for demonstrations.
+
+However, create strict separation between demonstration data and real data.
+
+Use explicit provenance labels:
+
+LIVE
+SIMULATED
+VERIFIED
+USER REPORTED
+ESTIMATED
+STALE
+UNAVAILABLE
+
+Every relevant record should have a provenance state.
+
+Never show simulated operational events as verified real-world dispatches.
+
+Never claim that a shelter has a particular number of currently available beds just because a hardcoded sample record says so.
+
+Never claim that a utility outage has been verified without evidence.
+
+Make all sample data clearly identifiable.
+
+Implement a convenient, isolated demonstration environment with controlled reset capability.
+
+Do not allow demo reset operations to affect real operational records.
+
+---
+
+# 21. PERFORMANCE, RELIABILITY AND OBSERVABILITY
+
+Improve backend performance and operational visibility.
+
+Measure actual performance where possible.
+
+Investigate:
+
+- API response time.
+- Database latency.
+- AI processing latency.
+- External service latency.
+- Memory usage.
+- Resource consumption.
+- Concurrent request behaviour.
+- Event-stream behaviour.
+- Failure rate.
+
+Add:
+
+- Structured logs.
+- Error classification.
+- Request tracing.
+- API metrics.
+- Database error monitoring.
+- AI provider usage monitoring.
+- External service status.
+- Retry visibility.
+
+Avoid logging unnecessary personal or sensitive information.
+
+Implement reasonable caching for data that does not require immediate refresh.
+
+Do not cache emergency alerts or resource availability for arbitrary periods without appropriate freshness handling.
+
+Make graceful degradation explicit.
+
+If one external provider is unavailable, the rest of the application should continue operating where possible.
+
+---
+
+# 22. IMPLEMENTATION PRIORITIES
+
+Do not work randomly.
+
+Follow the order below.
+
+## PHASE 1 — Critical correctness and security
+
+Fix:
+
+- Authentication.
+- Authorisation.
+- Public data exposure.
+- Firestore security rules.
+- AI endpoint protection.
+- WebSocket security.
+- In-memory operational persistence.
+- Sensitive data handling.
+
+These issues come before additional features.
+
+## PHASE 2 — Backend architecture
+
+Implement:
+
+- Durable database repositories.
+- Consistent data models.
+- Validated APIs.
+- Transactional writes.
+- State transition rules.
+- Event architecture.
+- Error handling.
+
+## PHASE 3 — Real-time and offline reliability
+
+Fix:
+
+- SSE contract.
+- Event listeners.
+- Cross-client synchronisation.
+- Reconnection.
+- Offline queue recovery.
+- Idempotency.
+- Persistence verification.
+
+## PHASE 4 — AI engineering
+
+Fix:
+
+- Decisions API.
+- Gemini integrations.
+- Document processing.
+- Voice fallback behaviour.
+- TTS model identifiers.
+- Structured output validation.
+- Grounding.
+- Model failure handling.
+- AI rate limiting.
+
+## PHASE 5 — Emergency data intelligence
+
+Implement:
+
+- Verified weather feeds.
+- Accurate alert processing.
+- Official road information where available.
+- Resource availability integrations.
+- Data provenance.
+- Source freshness.
+- Resource matching.
+
+## PHASE 6 — Safety and computational accuracy
+
+Review every calculator.
+
+Validate inputs.
+
+Verify formulas.
+
+Document assumptions.
+
+Remove unsupported outputs.
+
+Create comprehensive numerical tests.
+
+## PHASE 7 — Operational workflows
+
+Make the complete incident, volunteer, resource and responder workflows reliable.
+
+Ensure actual persistence and correct permissions.
+
+## PHASE 8 — Testing and deployment
+
+Implement:
+
+- Test automation.
+- CI/CD.
+- Deployment verification.
+- Cloud Run reliability improvements.
+- Monitoring.
+- Documentation.
+
+## PHASE 9 — Final engineering review
+
+Review all changes.
+
+Run the entire available test suite.
+
+Verify the build.
+
+Exercise the main workflows.
+
+Resolve outstanding critical and high-priority defects.
+
+Do not simply declare the application complete.
+
+---
+
+# 23. NON-NEGOTIABLE ENGINEERING RULES
+
+1. Do not redesign the existing UI/UX.
+2. Do not modify visual styling without a genuine functional necessity.
+3. Do not remove existing features merely to simplify implementation.
+4. Do not rewrite the application unnecessarily.
+5. Do not add features for the sake of feature quantity.
+6. Do not use hardcoded responses as substitutes for real API integrations.
+7. Do not misrepresent simulated operations as real operations.
+8. Do not invent live data.
+9. Do not expose private credentials.
+10. Do not weaken security to make the demonstration easier.
+11. Do not make database writes appear successful before they are confirmed.
+12. Do not claim that AI has made a verified decision when it has returned a fallback.
+13. Do not present unvalidated probabilities as calibrated confidence.
+14. Do not present unvalidated safety calculations as certified guidance.
+15. Do not use fake document extraction.
+16. Do not generate fictional voice transcripts after failed recording.
+17. Do not silently discard offline reports.
+18. Do not claim that tests passed without actually executing them.
+19. Do not claim that security is verified without testing it.
+20. Do not claim that live data integrations work without verifying them.
+21. Do not print private secrets in code, logs or documentation.
+22. Do not perform destructive production operations without safeguards.
+23. Do not invent regulatory certifications, municipal partnerships or official integrations.
+24. Do not introduce unnecessary dependencies or overengineered infrastructure.
+25. Preserve backward compatibility where practical and document any breaking changes.
+
+If tools, credentials or services are unavailable, implement everything that can be completed safely and document the exact remaining limitation.
+
+Make reasonable engineering decisions without asking unnecessary questions.
+
+---
+
+# 24. FINAL QUALITY AND COMPETITIVENESS STANDARD
+
+Before declaring the transformation complete, independently evaluate the project.
+
+Use the following technical judging rubric.
+
+| Category | Weight |
+|---|---:|
+| Backend architecture and engineering | 15 |
+| Database design and persistence | 10 |
+| AI implementation and reliability | 15 |
+| Security and privacy | 15 |
+| Live integrations and data quality | 10 |
+| Emergency workflow functionality | 10 |
+| Safety and computational accuracy | 10 |
+| Testing and quality assurance | 10 |
+| Performance, cloud engineering and reliability | 5 |
+| **TOTAL** | **100** |
+
+The UI/UX category is deliberately excluded from this engineering improvement assessment.
+
+For every category:
+
+- Provide a score.
+- Explain the implementation.
+- Provide evidence.
+- Identify remaining defects.
+- Explain whether testing was actually performed.
+
+Do not award points merely for the existence of files or functions.
+
+A feature must be implemented and tested to receive full credit.
+
+## Final engineering acceptance criteria
+
+The project should not be declared complete until the following are demonstrated:
+
+1. A citizen can submit an incident.
+2. The incident is durably persisted.
+3. The incident survives a server restart.
+4. An authorised responder can verify it.
+5. An unauthorised citizen cannot perform privileged actions.
+6. Multiple clients receive correct real-time updates.
+7. Offline reports survive connectivity loss and synchronise reliably.
+8. AI provider failures are handled honestly.
+9. Uploaded documents are never falsely represented as analysed.
+10. Weather information has accurate source and freshness information.
+11. Simulated and live operational data cannot be confused.
+12. Sensitive information is not publicly exposed.
+13. Firestore security rules pass permission tests.
+14. Emergency calculators communicate appropriate limitations.
+15. Audit history is correctly verified.
+16. The application passes its automated tests.
+17. The production build succeeds.
+18. The deployed service starts and operates correctly.
+19. Critical and high-priority security findings are resolved.
+20. The complete incident workflow has been tested end to end.
+
+---
+
+# 25. REQUIRED FINAL DELIVERABLES
+
+After implementation, provide the following report.
+
+## A. Transformation summary
+
+Explain what was actually improved.
+
+## B. Updated architecture
+
+Show the actual backend architecture and data flow.
+
+## C. Database implementation
+
+Document collections, schemas, relationships, indexes, transactions and access controls.
+
+## D. Authentication and security
+
+Explain the real authentication system, RBAC, endpoint protections and Firestore security.
+
+## E. AI engineering
+
+Document actual model integrations, APIs, schemas, grounding and fallback mechanisms.
+
+## F. Real-time architecture
+
+Explain the actual SSE/WebSocket/event synchronisation system.
+
+## G. External integrations
+
+List each external provider and classify it as:
+
+- Integrated and verified.
+- Integrated but not fully tested.
+- Simulated.
+- Unavailable.
+
+## H. Computational and safety review
+
+List each reviewed algorithm, its sources, test results, assumptions and limitations.
+
+## I. Testing report
+
+Provide actual tests executed and their outcomes.
+
+## J. Security report
+
+List confirmed issues, resolved issues, potential risks and remaining limitations.
+
+## K. Deployment report
+
+Provide actual build and deployment results.
+
+## L. Repository change summary
+
+List the files added, changed and removed, explaining why.
+
+## M. Remaining issues
+
+Be explicit about unfinished functionality.
+
+## N. Final technical score
+
+Score the project using the technical rubric above.
+
+## O. Hackathon submission readiness
+
+State whether the engineering implementation is:
+
+- Not ready.
+- Prototype-ready.
+- Hackathon submission-ready.
+- Strong competition contender.
+- Technically exceptional.
+
+Do not guarantee winning or manufacture confidence.
+
+---
+
+# FINAL DIRECTIVE
+
+I want you to approach Frostline as an actual engineering assignment, not an ordinary AI website-building exercise.
+
+The existing visual interface should remain intact.
+
+The focus is the quality of the underlying software.
+
+Make the backend genuinely reliable.
+
+Make the database persistent.
+
+Make authentication trustworthy.
+
+Make real-time synchronisation work.
+
+Make AI integrations use their actual documented interfaces.
+
+Make emergency information traceable to legitimate sources.
+
+Make safety calculations defensible.
+
+Make offline functionality reliable.
+
+Make testing meaningful.
+
+Make the architecture maintainable.
+
+Make the deployment dependable.
+
+Make every claimed capability correspond to something the application actually does.
+
+**Do not add 50 more features to disguise 10 fundamental engineering problems. Fix the 10 fundamental engineering problems first.**
+
+The final product should demonstrate the engineering maturity of a serious technical team while retaining the existing Frostline identity and interface.
+
+Your objective is to deliver a technically credible, highly functional and competition-ready Frostline.
+
+Inspect → Architect → Implement → Integrate → Test → Validate → Deploy → Verify.
+
+Do not stop after producing a plan.
+
+Do not declare success based on visual appearance or successful compilation alone.
+
+**Build the engineering foundation that makes Frostline worthy of winning.**

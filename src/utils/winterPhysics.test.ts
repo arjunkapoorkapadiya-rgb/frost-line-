@@ -20,12 +20,15 @@ test('calculateWindChillF follows NWS formula for sub-freezing windy conditions'
   const wc = calculateWindChillF(-10, 25);
   assert.ok(wc < -30, `Expected wind chill below -30°F, got ${wc}`);
   assert.equal(calculateWindChillF(55, 20), 55);
+  assert.equal(calculateWindChillF(10, 2), 10);
 });
 
-test('assessFrostbiteRisk classifies extreme and guarded thresholds accurately', () => {
+test('assessFrostbiteRisk classifies extreme and guarded thresholds with methodology metadata', () => {
   const extreme = assessFrostbiteRisk(-22, 30);
   assert.equal(extreme.riskTier, 'Extreme');
   assert.equal(extreme.minutesToFrostbite, 5);
+  assert.ok(extreme.methodology.source.includes('NWS'));
+  assert.ok(extreme.methodology.limitations.length > 0);
 
   const guarded = assessFrostbiteRisk(10, 15);
   assert.equal(guarded.riskTier, 'Guarded');
@@ -53,16 +56,13 @@ test('simulateIndoorHeatLoss models faster decay in poorly insulated homes vs mi
     occupantCount: 4,
   });
 
-  assert.ok(
-    unmitigated.tempAt12HoursF < mitigated.tempAt12HoursF,
-    'Mitigated room should retain significantly higher temperature at 12 hours'
-  );
+  assert.ok(unmitigated.tempAt12HoursF < mitigated.tempAt12HoursF);
   assert.ok(
     unmitigated.hoursTo32F !== null &&
       mitigated.hoursTo32F !== null &&
-      unmitigated.hoursTo32F < mitigated.hoursTo32F,
-    'Unmitigated home should hit 32°F freeze point earlier'
+      unmitigated.hoursTo32F < mitigated.hoursTo32F
   );
+  assert.equal(unmitigated.methodology.validationLevel, 'Educational Engineering Estimate');
 });
 
 test('calculateTriageScore escalates priority for medical device dependency and unplowed roads', () => {
@@ -131,7 +131,7 @@ test('predictPipeFreezeRisk flags critical burst risk on exterior uninsulated wa
   assert.equal(critical.recommendedDripMlPerMin, 95);
 });
 
-test('evaluateCarbonMonoxideRisk detects lethal portable generator proximity under 20 feet', () => {
+test('evaluateCarbonMonoxideRisk never claims Safe CO levels and flags lethal indoor combustion', () => {
   const lethal = evaluateCarbonMonoxideRisk({
     heatingSource: 'portable_generator',
     generatorSetbackFeet: 8,
@@ -139,9 +139,29 @@ test('evaluateCarbonMonoxideRisk detects lethal portable generator proximity und
     batteryCoAlarmsTested: true,
   });
   assert.equal(lethal.riskTier, 'Lethal Hazard — Evacuate Immediately');
+  assert.ok(!lethal.estimatedCoPpmCategory.includes('ppm'));
+
+  const indoorPropane = evaluateCarbonMonoxideRisk({
+    heatingSource: 'propane_kerosene_heater',
+    generatorSetbackFeet: 25,
+    exteriorFlueClearedOfSnow: true,
+    batteryCoAlarmsTested: true,
+  });
+  assert.equal(indoorPropane.riskTier, 'Elevated Warning');
+  assert.ok(
+    indoorPropane.requiredActions.every((a) => !a.toLowerCase().includes('crack a window'))
+  );
+
+  const checklistPass = evaluateCarbonMonoxideRisk({
+    heatingSource: 'electric_only',
+    generatorSetbackFeet: 30,
+    exteriorFlueClearedOfSnow: true,
+    batteryCoAlarmsTested: true,
+  });
+  assert.equal(checklistPass.riskTier, 'Checklist Passed — CO Alarm Required (Not a Sensor)');
 });
 
-test('calculateRoofSnowLoad flags overload on flat or aging roofs with wet rain-on-snow pack', () => {
+test('calculateRoofSnowLoad flags overload and discloses non-certification limitations', () => {
   const overload = calculateRoofSnowLoad({
     snowDepthInches: 14,
     snowPackType: 'wet_rain_on_snow',
@@ -149,9 +169,12 @@ test('calculateRoofSnowLoad flags overload on flat or aging roofs with wet rain-
   });
   assert.equal(overload.riskTier, 'Critical Structural Overload');
   assert.ok(overload.utilizationPct >= 100);
+  assert.ok(
+    overload.methodology.limitations.some((l) => l.toLowerCase().includes('certif'))
+  );
 });
 
-test('calculateStrandedVehicleFuelRuntime computes extended survival hours when cycling heater 15 min/hr', () => {
+test('calculateStrandedVehicleFuelRuntime provides illustrative fuel window and mandatory CO checklist', () => {
   const res = calculateStrandedVehicleFuelRuntime({
     tankCapacityGallons: 16,
     fuelLevelPct: 50,
@@ -160,16 +183,19 @@ test('calculateStrandedVehicleFuelRuntime computes extended survival hours when 
     occupantCount: 2,
   });
   assert.equal(res.availableGallons, 8);
-  assert.ok(res.estimatedSurvivalRuntimeHours > 40);
+  assert.ok(res.illustrativeFuelRuntimeHours > 40);
+  assert.equal(res.estimatedSurvivalRuntimeHours, res.illustrativeFuelRuntimeHours);
+  assert.ok(res.coSafetyMandatory.length >= 2);
 });
 
-test('calculateDeicerCoveragePlan switches from rock salt to CaCl2 below 20F and MgCl2 when pet-safe', () => {
+test('calculateDeicerCoveragePlan switches chemistry and avoids blanket pet/concrete guarantees', () => {
   const petSafe = calculateDeicerCoveragePlan({
     surfaceAreaSqFt: 2000,
     pavementTempF: 10,
     petAndConcreteSafe: true,
   });
   assert.ok(petSafe.recommendedCompound.includes('Magnesium Chloride'));
+  assert.ok(petSafe.advisory.toLowerCase().includes('wipe pet paws'));
 
   const subZero = calculateDeicerCoveragePlan({
     surfaceAreaSqFt: 2000,
@@ -179,13 +205,23 @@ test('calculateDeicerCoveragePlan switches from rock salt to CaCl2 below 20F and
   assert.ok(subZero.recommendedCompound.includes('Calcium Chloride'));
 });
 
-test('calculateGeneratorWattagePlan flags CO distance hazard under 20ft and electrical overload', () => {
+test('calculateGeneratorWattagePlan rejects invalid zero/negative wattage and flags <20ft CO hazard', () => {
+  const invalid = calculateGeneratorWattagePlan({
+    runningWattsTotal: 1500,
+    largestSurgeExtraWatts: 500,
+    generatorRatedRunningWatts: 0,
+    setbackDistanceFeet: 25,
+  });
+  assert.equal(invalid.valid, false);
+  assert.ok(invalid.validationError);
+
   const unsafe = calculateGeneratorWattagePlan({
     runningWattsTotal: 4200,
     largestSurgeExtraWatts: 1800,
     generatorRatedRunningWatts: 3500,
     setbackDistanceFeet: 12,
   });
+  assert.equal(unsafe.valid, true);
   assert.equal(unsafe.isOverloaded, true);
   assert.equal(unsafe.isCoDistanceSafe, false);
 });
@@ -204,4 +240,3 @@ test('calculateClothingInsulationClo increases Clo requirement in extreme wind c
   assert.ok(restingCold.requiredCloUnits > shovelingMild.requiredCloUnits);
   assert.equal(shovelingMild.overexertionSweatWarning, true);
 });
-

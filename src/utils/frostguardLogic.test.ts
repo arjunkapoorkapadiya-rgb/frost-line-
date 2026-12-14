@@ -1,26 +1,39 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
-  AuditLogEntry,
+  type AuditLogEntry,
   calculateCorridorPassabilityIndex,
   calculateMedicalLifelineUrgency,
   canPerformAction,
+  canTransitionIncidentStatus,
   computeAuditHash,
   computeLiveTriageForIncident,
   computePlowAwareRoute,
   detectNearbyCorroboratingIncidents,
   evaluateSnowEmergencyParking,
   generatePersonalizedPreparednessPlan,
+  matchEmergencyResources,
   sanitizePublicLocation,
+  sha256Hex,
   validateIncidentSubmission,
   verifyAuditChainIntegrity,
-} from './frostguardLogic';
+} from './frostguardLogic.ts';
 import {
   INITIAL_AUDIT_LOGS,
   INITIAL_EMERGENCY_RESOURCES,
   INITIAL_FG_INCIDENTS,
   INITIAL_PLOW_CORRIDORS,
-} from '../data/frostguardSeed';
+} from '../data/frostguardSeed.ts';
+
+test('sha256Hex matches Node crypto FIPS 180-4 SHA-256 test vectors exactly', () => {
+  const vectors = ['', 'abc', 'Frostline-Winter-Emergency-Audit-Chain-2026'];
+  for (const input of vectors) {
+    const expected = crypto.createHash('sha256').update(input, 'utf8').digest('hex');
+    assert.equal(sha256Hex(input), expected);
+    assert.equal(sha256Hex(input).length, 64);
+  }
+});
 
 test('validateIncidentSubmission enforces required fields and coordinate bounds', () => {
   const emptyResult = validateIncidentSubmission({});
@@ -44,27 +57,47 @@ test('validateIncidentSubmission enforces required fields and coordinate bounds'
   assert.equal(validResult.valid, true);
 });
 
-test('canPerformAction strictly enforces role-based access control', () => {
+test('canPerformAction strictly enforces least-privilege RBAC', () => {
   assert.equal(canPerformAction('Citizen', 'submit_incident'), true);
   assert.equal(canPerformAction('Citizen', 'verify_incident'), false);
   assert.equal(canPerformAction('Citizen', 'assign_responder_team'), false);
+  assert.equal(canPerformAction('Citizen', 'view_audit_logs'), false);
 
   assert.equal(canPerformAction('Volunteer', 'register_volunteer_interest'), true);
   assert.equal(canPerformAction('Volunteer', 'verify_incident'), false);
 
   assert.equal(canPerformAction('Responder', 'verify_incident'), true);
   assert.equal(canPerformAction('Responder', 'assign_responder_team'), true);
+  assert.equal(canPerformAction('Responder', 'broadcast_admin_announcement'), false);
+  assert.equal(canPerformAction('Responder', 'manage_demo_reset'), false);
+
   assert.equal(canPerformAction('Administrator', 'broadcast_admin_announcement'), true);
+  assert.equal(canPerformAction('Administrator', 'view_audit_logs'), true);
+  assert.equal(canPerformAction('Administrator', 'manage_demo_reset'), true);
 });
 
-test('sanitizePublicLocation masks exact residential street numbers into approximate blocks', () => {
+test('canTransitionIncidentStatus prevents illegal workflow jumps and non-Admin reopening', () => {
+  const badJump = canTransitionIncidentStatus('Submitted', 'In progress', 'Responder', false);
+  assert.equal(badJump.allowed, false);
+
+  const validVerify = canTransitionIncidentStatus('Submitted', 'Verified', 'Responder', true);
+  assert.equal(validVerify.allowed, true);
+
+  const responderReopen = canTransitionIncidentStatus('Resolved', 'Under review', 'Responder', true);
+  assert.equal(responderReopen.allowed, false);
+
+  const adminReopen = canTransitionIncidentStatus('Resolved', 'Under review', 'Administrator', true);
+  assert.equal(adminReopen.allowed, true);
+});
+
+test('sanitizePublicLocation masks house numbers and redacts phone numbers', () => {
   assert.equal(
     sanitizePublicLocation('2418 Aldrich Ave N'),
     '2400-Block Aldrich Ave N (Approximate Zone)'
   );
   assert.equal(
-    sanitizePublicLocation('North Commons Intersection'),
-    'North Commons Intersection'
+    sanitizePublicLocation('Call 612-555-0199 near North Commons'),
+    'Call [Redacted Contact] near North Commons'
   );
 });
 
@@ -90,8 +123,8 @@ test('generatePersonalizedPreparednessPlan scales water/food and includes tailor
 test('calculateCorridorPassabilityIndex scores freshly plowed brined roads higher than drifted corridors', () => {
   const brinedScore = calculateCorridorPassabilityIndex(0.5, 22, true, 0.2);
   const driftedScore = calculateCorridorPassabilityIndex(11.5, 10, false, 5.2);
-  assert.ok(brinedScore >= 90, `Expected high score for brined arterial, got ${brinedScore}`);
-  assert.ok(driftedScore <= 25, `Expected low score for unplowed drift, got ${driftedScore}`);
+  assert.ok(brinedScore >= 90);
+  assert.ok(driftedScore <= 25);
 });
 
 test('evaluateSnowEmergencyParking detects Day 1 arterials and Day 2/3 even-odd restrictions', () => {
@@ -110,7 +143,7 @@ test('evaluateSnowEmergencyParking detects Day 1 arterials and Day 2/3 even-odd 
   assert.equal(day2Even.detectedSide, 'Even Side');
 });
 
-test('calculateMedicalLifelineUrgency flags critical deficit when battery runtime is less than substation ETR', () => {
+test('calculateMedicalLifelineUrgency flags critical deficit when battery runtime < ETR', () => {
   const critical = calculateMedicalLifelineUrgency(1.5, 4.5, 47);
   assert.equal(critical.urgencyTier, 'Critical Deficit');
   assert.ok(critical.batteryMarginHours < 0);
@@ -120,18 +153,37 @@ test('calculateMedicalLifelineUrgency flags critical deficit when battery runtim
   assert.ok(safe.batteryMarginHours >= 8);
 });
 
-test('verifyAuditChainIntegrity validates tamper-evident hash chain and catches altered records', () => {
+test('verifyAuditChainIntegrity validates real 64-hex SHA-256 chain and catches tampered records', () => {
   const check = verifyAuditChainIntegrity(INITIAL_AUDIT_LOGS);
   assert.equal(check.valid, true);
   assert.equal(check.verifiedCount, INITIAL_AUDIT_LOGS.length);
+  assert.match(INITIAL_AUDIT_LOGS[0].entryHash, /^sha256:[0-9a-f]{64}$/);
 
-  // Tamper with an entry
   const tampered: AuditLogEntry[] = structuredClone(INITIAL_AUDIT_LOGS);
   tampered[0] = { ...tampered[0], detail: 'Tampered unauthorized edit' };
   const tamperedCheck = verifyAuditChainIntegrity(tampered);
   assert.equal(tamperedCheck.valid, false);
   assert.ok(tamperedCheck.brokenAtId);
-  assert.ok(computeAuditHash(INITIAL_AUDIT_LOGS[0], INITIAL_AUDIT_LOGS[0].prevHash).startsWith('sha256:'));
+  assert.match(
+    computeAuditHash(INITIAL_AUDIT_LOGS[0], INITIAL_AUDIT_LOGS[0].prevHash),
+    /^sha256:[0-9a-f]{64}$/
+  );
+});
+
+test('matchEmergencyResources filters deterministically on open capacity, accessibility, and proximity', () => {
+  const matches = matchEmergencyResources(
+    {
+      lat: 45.0065,
+      lng: -93.2882,
+      needsAccessibility: true,
+      needsMedicalPower: true,
+    },
+    INITIAL_EMERGENCY_RESOURCES
+  );
+  assert.ok(matches.length > 0);
+  assert.equal(matches[0].eligibilityPassed, true);
+  assert.ok(matches[0].estimatedOpenCapacity > 0);
+  assert.ok(matches[0].resource.accessibilityInfo.length > 0);
 });
 
 test('computePlowAwareRoute calculates winter travel time and flags plow escort on drifted corridors', () => {

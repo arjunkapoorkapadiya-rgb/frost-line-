@@ -1401,6 +1401,9 @@ export const PlowAndGridOperationsView: React.FC<PlowAndGridOperationsViewProps>
                 <p className="text-[11px] font-sans text-[#3d4551] leading-relaxed">
                   {coAssessment.requiredActions[0]}
                 </p>
+                <p className="text-[10px] font-sans text-[#5b616b] leading-snug">
+                  Note: {coAssessment.methodology.limitations[0]}
+                </p>
               </div>
             </div>
 
@@ -1409,10 +1412,10 @@ export const PlowAndGridOperationsView: React.FC<PlowAndGridOperationsViewProps>
               <div className="space-y-3">
                 <div className="border-b border-[#d6d7d9] pb-2.5">
                   <div className="text-[11px] font-mono text-[#3d4551]">
-                    04F. Structural Snow-Load Calculator (ASCE 7)
+                    04F. Structural Snow-Load Calculator (Illustrative Reference)
                   </div>
                   <h3 className="text-sm font-semibold text-[#1b1b1b] mt-0.5">
-                    Roof Snow & Ice-Crust Structural Load (PSF)
+                    Roof Snow &amp; Ice-Crust Structural Load (PSF)
                   </h3>
                 </div>
 
@@ -1464,7 +1467,7 @@ export const PlowAndGridOperationsView: React.FC<PlowAndGridOperationsViewProps>
               </div>
 
               <div className="p-3.5 bg-[#f9f9f7] border border-[#d6d7d9] rounded space-y-1.5 text-xs font-mono">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-[#1b1b1b]">
                     Load: {roofAssessment.estimatedLoadPsf} / {roofAssessment.designLimitPsf} psf (
                     {roofAssessment.utilizationPct}%)
@@ -1473,7 +1476,7 @@ export const PlowAndGridOperationsView: React.FC<PlowAndGridOperationsViewProps>
                     className={
                       roofAssessment.riskTier === 'Critical Structural Overload'
                         ? 'text-[#c31c2e] font-semibold'
-                        : roofAssessment.riskTier === 'Caution — Rake Eaves'
+                        : roofAssessment.riskTier.includes('Caution')
                         ? 'text-[#946300] font-semibold'
                         : 'text-[#3d6317] font-semibold'
                     }
@@ -1495,6 +1498,9 @@ export const PlowAndGridOperationsView: React.FC<PlowAndGridOperationsViewProps>
                 </div>
                 <p className="text-[11px] font-sans text-[#3d4551] leading-relaxed">
                   {roofAssessment.advisory}
+                </p>
+                <p className="text-[10px] font-sans text-[#5b616b] leading-snug">
+                  Note: {roofAssessment.methodology.limitations[0]}
                 </p>
               </div>
             </div>

@@ -7,6 +7,7 @@ import {
   UserProfile,
 } from '../utils/frostguardLogic';
 import { assessFrostbiteRisk, simulateIndoorHeatLoss } from '../utils/winterPhysics';
+import { PrintableEmergencyCard } from './PrintableEmergencyCard';
 
 interface GroundingLink {
   title: string;
@@ -98,7 +99,7 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
   const [inputPrompt, setInputPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [modelTier, setModelTier] = useState<'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'>(
+  const [modelTier, setModelTier] = useState<'gemini-4-hydrogen' | 'gemini-3.5-flash-lite'>(
     'gemini-4-hydrogen'
   );
   const [groundingMode, setGroundingMode] = useState<'none' | 'googleSearch' | 'googleMaps'>(
@@ -111,6 +112,7 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
     engine: string;
     summary: string;
   } | null>(null);
+  const [docError, setDocError] = useState<string | null>(null);
   const [docLoading, setDocLoading] = useState(false);
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
@@ -147,6 +149,7 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
     'Cached locally for offline access'
   );
   const [showPocketSheet, setShowPocketSheet] = useState<boolean>(false);
+  const [showEmergencyCard, setShowEmergencyCard] = useState<boolean>(false);
 
   const [outdoorTempF, setOutdoorTempF] = useState(-10);
   const [windSpeedMph, setWindSpeedMph] = useState(28);
@@ -226,45 +229,50 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
     }
   };
 
-  const handleAnalyzeDocument = async (file?: File) => {
+  const handleAnalyzeDocument = async (file: File) => {
     setDocLoading(true);
+    setDocError(null);
     try {
-      if (!file) {
-        const res = await fetch('/api/docs/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fileName: 'Feeder-7B-Emergency-Action-Plan-and-Shelter-Manifest.pdf',
-            mimeType: 'application/pdf',
-            fileData: '',
-          }),
-        });
-        const data = await res.json();
-        setDocAnalysis(data);
-        return;
-      }
-
       const reader = new FileReader();
-      reader.onloadend = async () => {
-        const base64 = String(reader.result || '').split(',')[1] || '';
-        const res = await fetch('/api/docs/analyze', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fileName: file.name,
-            mimeType: file.type || 'application/pdf',
-            fileData: base64,
-          }),
-        });
-        const data = await res.json();
-        setDocAnalysis(data);
+      reader.onerror = () => {
+        setDocError('Unable to read the selected file from disk.');
         setDocLoading(false);
       };
+      reader.onloadend = async () => {
+        try {
+          const base64 = String(reader.result || '').split(',')[1] || '';
+          const res = await fetch('/api/docs/analyze', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+            },
+            body: JSON.stringify({
+              fileName: file.name,
+              mimeType: file.type || 'application/pdf',
+              fileData: base64,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            setDocAnalysis(null);
+            setDocError(data.error || `Document analysis failed (HTTP ${res.status}).`);
+          } else {
+            setDocAnalysis(data);
+          }
+        } catch (err) {
+          setDocAnalysis(null);
+          setDocError(
+            err instanceof Error ? err.message : 'Unable to reach document analysis endpoint.'
+          );
+        } finally {
+          setDocLoading(false);
+        }
+      };
       reader.readAsDataURL(file);
-    } catch {
+    } catch (err) {
+      setDocError(err instanceof Error ? err.message : 'Document upload failed.');
       setDocLoading(false);
-    } finally {
-      if (!file) setDocLoading(false);
     }
   };
 
@@ -359,7 +367,7 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
                     value={modelTier}
                     onChange={(e) =>
                       setModelTier(
-                        e.target.value as 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite'
+                        e.target.value as 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite'
                       )
                     }
                     className="bg-white border border-[#d6d7d9] rounded px-2 py-1 text-xs text-[#1b1b1b]"
@@ -367,7 +375,7 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
                     <option value="gemini-4-hydrogen">
                       Deep Multimodal &amp; Grounded Analysis
                     </option>
-                    <option value="gemini-3.1-flash-lite">
+                    <option value="gemini-3.5-flash-lite">
                       Rapid Low-Latency Field Triage
                     </option>
                   </select>
@@ -550,27 +558,29 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <label className="px-3 py-1.5 text-xs font-medium bg-[#f2f5ee] hover:bg-[#e8ede0] text-[#1b1b1b] border border-[#c6c8cb] rounded cursor-pointer inline-flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5 text-[#3d6317]" />
-                  <span>Upload PDF/Docx/Xlsx</span>
+                  <span>{docLoading ? 'Analyzing Uploaded File...' : 'Upload PDF/Docx/Xlsx/Txt'}</span>
                   <input
                     type="file"
-                    accept=".pdf,.docx,.xlsx,.pptx,.txt,.png,.jpg"
+                    disabled={docLoading}
+                    accept=".pdf,.docx,.xlsx,.pptx,.txt,.csv,.png,.jpg,.jpeg,.webp"
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) handleAnalyzeDocument(f);
+                      e.target.value = '';
                     }}
                   />
                 </label>
-
-                <button
-                  type="button"
-                  disabled={docLoading}
-                  onClick={() => handleAnalyzeDocument()}
-                  className="px-2.5 py-1.5 text-xs font-mono bg-[#f9f9f7] hover:bg-[#f2f5ee] text-[#3d6317] border border-[#d6d7d9] rounded"
-                >
-                  {docLoading ? 'Analyzing...' : 'Analyze Sample Feeder 7B Brief'}
-                </button>
               </div>
+
+              {docError && (
+                <div
+                  role="alert"
+                  className="p-3 bg-[#fbf3f4] border border-[#c31c2e] rounded text-xs text-[#c31c2e]"
+                >
+                  {docError}
+                </div>
+              )}
 
               {docAnalysis && (
                 <div className="p-3 bg-[#f9f9f7] border border-[#d6d7d9] rounded space-y-1.5 text-xs text-[#1b1b1b]">
@@ -807,20 +817,20 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
                   {Math.round((completedCount / planItems.length) * 100)}%) · {planSavedTimestamp}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setShowPocketSheet((prev) => !prev)}
-                  className="px-3 py-1.5 text-xs font-mono bg-[#f9f9f7] hover:bg-[#f2f5ee] text-[#1b1b1b] border border-[#d6d7d9] rounded transition-colors"
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-mono bg-[#f9f9f7] hover:bg-[#f2f5ee] text-[#1b1b1b] border border-[#d6d7d9] rounded transition-colors cursor-pointer"
                 >
                   {showPocketSheet ? 'Hide Offline Pocket Sheet' : '72h Offline Pocket Sheet'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="px-3 py-1.5 text-xs font-medium bg-[#3d6317] hover:bg-[#2d4a10] text-white rounded transition-colors"
+                  onClick={() => setShowEmergencyCard(true)}
+                  className="min-h-[38px] px-3 py-1.5 text-xs font-bold bg-[#3d6317] hover:bg-[#2d4a10] text-white rounded transition-colors cursor-pointer"
                 >
-                  Print Readiness Packet
+                  Print / Save PDF Lifeline Card
                 </button>
               </div>
             </div>
@@ -922,6 +932,20 @@ export const FrostAiAndPlannerView: React.FC<FrostAiAndPlannerViewProps> = ({
           </div>
         </div>
       )}
+
+      <PrintableEmergencyCard
+        open={showEmergencyCard}
+        onClose={() => setShowEmergencyCard(false)}
+        profile={profile}
+        planItems={planItems}
+        outdoorTempF={outdoorTempF}
+        windChillF={Math.round(frostbite.windChillF)}
+        indoorDropSummary={
+          heatSim.hoursTo32F !== null
+            ? `~${heatSim.hoursTo32F}h to 32°F pipe-freeze threshold`
+            : `Remains above 32°F over 36h (${heatSim.tempAt24HoursF}°F at 24h)`
+        }
+      />
     </div>
   );
 };

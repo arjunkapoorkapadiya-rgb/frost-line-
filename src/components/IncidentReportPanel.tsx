@@ -8,15 +8,17 @@ import {
   IncidentRecord,
   IncidentSeverity,
   IncidentSubmissionInput,
+  OfflineQueuedIncident,
   validateIncidentSubmission,
 } from '../utils/frostguardLogic';
 import { LeafletCommandMap } from './LeafletCommandMap';
 
 interface IncidentReportPanelProps {
+  authToken?: string | null;
   incidents: IncidentRecord[];
   resources: EmergencyResource[];
   assistanceRequests: AssistanceRequest[];
-  offlineQueue: IncidentSubmissionInput[];
+  offlineQueue: OfflineQueuedIncident[];
   isOfflineMode: boolean;
   onToggleOfflineMode: (offline: boolean) => void;
   onSubmitIncident: (input: IncidentSubmissionInput) => Promise<IncidentRecord | null>;
@@ -60,6 +62,7 @@ const SEVERITY_OPTIONS: Array<{ value: IncidentSeverity; label: string; desc: st
 ];
 
 export const IncidentReportPanel: React.FC<IncidentReportPanelProps> = ({
+  authToken,
   incidents,
   resources,
   assistanceRequests,
@@ -91,20 +94,31 @@ export const IncidentReportPanel: React.FC<IncidentReportPanelProps> = ({
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [transcribingAudio, setTranscribingAudio] = useState(false);
   const [voiceEngineLabel, setVoiceEngineLabel] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
 
   const transcribeBase64Audio = async (base64Audio: string, mimeType: string) => {
     setTranscribingAudio(true);
+    setVoiceError(null);
     try {
       const res = await fetch('/api/audio/transcribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify({ audioData: base64Audio, mimeType }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        setVoiceError(
+          data.error || 'Voice transcription failed. Your form inputs were preserved — enter details manually.'
+        );
+        return;
+      }
       if (data.transcript) {
-        setVoiceEngineLabel('Field Radio & Voice Memo Transcription');
+        setVoiceEngineLabel(data.engine || 'Live Audio Transcription (gemini-3.5-transcribe)');
         setFormState((prev) => ({
           ...prev,
           title:
@@ -116,21 +130,26 @@ export const IncidentReportPanel: React.FC<IncidentReportPanelProps> = ({
             ? data.suggestedCategory
             : prev.category) as IncidentCategory,
           severity: (data.suggestedSeverity || prev.severity) as IncidentSeverity,
-          locationName:
-            prev.locationName.trim().length > 0
-              ? prev.locationName
-              : data.suggestedLocation || 'Hennepin Ave Bridge & N 5th St',
         }));
       }
+    } catch {
+      setVoiceError('Unable to reach audio transcription endpoint. Please enter your report manually.');
     } finally {
       setTranscribingAudio(false);
     }
   };
 
   const handleToggleVoiceRecording = async () => {
+    setVoiceError(null);
     if (isRecordingAudio && mediaRecorderRef.current) {
       mediaRecorderRef.current.stop();
       setIsRecordingAudio(false);
+      return;
+    }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      setVoiceError(
+        'Microphone capture is not supported in this browser context. Please type your incident report manually.'
+      );
       return;
     }
     try {
@@ -154,8 +173,9 @@ export const IncidentReportPanel: React.FC<IncidentReportPanelProps> = ({
       recorder.start();
       setIsRecordingAudio(true);
     } catch {
-      // Fallback if mic permission unavailable in headless/iframe
-      transcribeBase64Audio('', 'audio/webm');
+      setVoiceError(
+        'Microphone permission denied or unavailable. Your existing form inputs are preserved — please enter the report manually.'
+      );
     }
   };
 
@@ -395,17 +415,17 @@ export const IncidentReportPanel: React.FC<IncidentReportPanelProps> = ({
                   </>
                 )}
               </button>
-
-              <button
-                type="button"
-                disabled={transcribingAudio}
-                onClick={() => transcribeBase64Audio('', 'audio/webm')}
-                className="px-2.5 py-1.5 text-xs font-mono bg-[#f9f9f7] hover:bg-[#f2f5ee] text-[#3d6317] border border-[#d6d7d9] rounded transition-colors"
-              >
-                Auto-Transcribe Sample Field Radio
-              </button>
             </div>
           </div>
+
+          {voiceError && (
+            <div
+              role="alert"
+              className="px-3 py-2 bg-[#fbf3f4] border border-[#c31c2e] rounded text-xs text-[#c31c2e]"
+            >
+              {voiceError}
+            </div>
+          )}
 
           {voiceEngineLabel && (
             <div className="px-3 py-2 bg-[#f9f9f7] border border-[#d6d7d9] rounded text-[11px] font-mono text-[#3d6317] flex items-center justify-between">
@@ -631,15 +651,20 @@ export const IncidentReportPanel: React.FC<IncidentReportPanelProps> = ({
                 <div className="text-xs font-mono text-[#946300]">
                   PERSISTENT BROWSER OFFLINE QUEUE ({offlineQueue.length})
                 </div>
-                {offlineQueue.map((item, idx) => (
+                {offlineQueue.map((item) => (
                   <div
-                    key={idx}
+                    key={item.idempotencyKey}
                     className="p-2.5 bg-[#f9f9f7] border border-[#b45309] rounded text-xs space-y-0.5"
                   >
-                    <div className="font-semibold text-[#1b1b1b]">{item.title}</div>
+                    <div className="font-semibold text-[#1b1b1b]">{item.payload.title}</div>
                     <div className="text-[#3d4551]">
-                      {item.category} · {item.locationName} · Status: Pending Sync
+                      {item.payload.category} · {item.payload.locationName} · Status:{' '}
+                      {item.status.toUpperCase()} (Key: {item.idempotencyKey.slice(0, 8)}
+                      {item.attempts > 0 ? ` · Retries: ${item.attempts}` : ''})
                     </div>
+                    {item.lastError && (
+                      <div className="text-[11px] text-[#c31c2e]">{item.lastError}</div>
+                    )}
                   </div>
                 ))}
               </div>

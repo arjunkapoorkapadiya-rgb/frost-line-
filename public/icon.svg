@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Frostline App Icon">
+  <rect width="512" height="512" rx="96" fill="#3d6317" />
+  <circle cx="256" cy="256" r="204" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="10" stroke-dasharray="14 14" />
+  <path d="M256 98 L382 156 L382 268 C382 350 256 416 256 416 C256 416 130 350 130 268 L130 156 Z" fill="#ffffff" />
+  <path d="M256 126 L354 172 L354 264 C354 328 256 382 256 382 C256 382 158 328 158 264 L158 172 Z" fill="#3d6317" />
+  <path d="M204 258 L242 296 L316 206" fill="none" stroke="#ffffff" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

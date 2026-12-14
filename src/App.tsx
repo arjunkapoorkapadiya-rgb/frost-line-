@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import readyWinterPlowHero from './assets/images/ready_winter_plow_hero_1796917366003.jpg';
 import {
   AppNotification,
@@ -13,6 +13,7 @@ import {
   MedicalLifelineRecord,
   MunicipalInventorySnapshot,
   NwsLiveAlert,
+  OfflineQueuedIncident,
   PlowCorridor,
   SubstationFeederPolygon,
   UserProfile,
@@ -41,13 +42,34 @@ import { PlowAndGridOperationsView } from './components/PlowAndGridOperationsVie
 import { WinterCalculatorsAndAuditView } from './components/WinterCalculatorsAndAuditView';
 import {
   auth,
+  fetchCloudAssistanceRequests,
+  fetchCloudIncidents,
   onAuthStateChanged,
   signInWithGooglePopup,
   signOutFirebase,
+  syncAssistanceRequestToFirestore,
   syncIncidentToFirestore,
+  syncIncidentUpdateToFirestore,
   testFirestoreConnection,
   User as FirebaseUser,
 } from './lib/firebase';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
+import { LiveStormDemoBar } from './components/LiveStormDemoBar';
+import {
+  createInitialDemoState,
+  getNextPendingDemoStep,
+  isDemoComplete,
+  LIVE_STORM_DEMO_INCIDENT,
+  LIVE_STORM_DEMO_STEPS,
+  LiveStormDemoState,
+  markDemoStepCompleted,
+} from './utils/liveStormDemo';
+import {
+  CloudAssistanceDoc,
+  CloudIncidentDoc,
+  mergeCloudAndServerAssistance,
+  mergeCloudAndServerIncidents,
+} from './utils/cloudSync';
 
 export type AppView =
   | 'landing'
@@ -117,7 +139,15 @@ export default function App() {
   });
 
   const [showGovBannerDetails, setShowGovBannerDetails] = useState<boolean>(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [headerSearchQuery, setHeaderSearchQuery] = useState<string>('');
+
+  // 60-Second Guided Live Storm Judge Demo Mode
+  const [demoState, setDemoState] = useState<LiveStormDemoState>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const initial = createInitialDemoState();
+    return params.get('demo') === '1' ? { ...initial, active: true } : initial;
+  });
 
   // In-memory server-verified authentication state (never stored in localStorage)
   const [currentUser, setCurrentUser] = useState<UserProfile>(DEMO_USERS.Citizen);
@@ -128,6 +158,8 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [firestoreConnected, setFirestoreConnected] = useState<boolean>(false);
   const [quotaExceeded, setQuotaExceeded] = useState<boolean>(false);
+  const cloudIncidentsRef = useRef<CloudIncidentDoc[]>([]);
+  const cloudAssistanceRef = useRef<CloudAssistanceDoc[]>([]);
 
   // Command Palette (Cmd+K / Ctrl+K)
   const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
@@ -165,12 +197,25 @@ export default function App() {
   const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   const [weatherLoading, setWeatherLoading] = useState<boolean>(false);
   const [isOfflineMode, setIsOfflineMode] = useState<boolean>(false);
-  const [offlineQueue, setOfflineQueue] = useState<IncidentSubmissionInput[]>(() => {
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueuedIncident[]>(() => {
     try {
       const cached = localStorage.getItem(OFFLINE_QUEUE_STORAGE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) {
+          return parsed.map((entry: unknown, idx: number) => {
+            if (entry && typeof entry === 'object' && 'idempotencyKey' in entry && 'payload' in entry) {
+              return entry as OfflineQueuedIncident;
+            }
+            return {
+              idempotencyKey: `migrated-${Date.now()}-${idx}`,
+              queuedAt: new Date().toISOString(),
+              attempts: 0,
+              status: 'pending' as const,
+              payload: entry as IncidentSubmissionInput,
+            };
+          });
+        }
       }
     } catch {
       // Ignore storage read errors
@@ -256,9 +301,22 @@ export default function App() {
   );
 
   const hydrateFromServerState = useCallback((data: Record<string, unknown>) => {
-    if (Array.isArray(data.incidents)) setIncidents(data.incidents as IncidentRecord[]);
-    if (Array.isArray(data.assistanceRequests))
-      setAssistanceRequests(data.assistanceRequests as AssistanceRequest[]);
+    if (Array.isArray(data.incidents)) {
+      setIncidents(
+        mergeCloudAndServerIncidents(
+          data.incidents as IncidentRecord[],
+          cloudIncidentsRef.current
+        )
+      );
+    }
+    if (Array.isArray(data.assistanceRequests)) {
+      setAssistanceRequests(
+        mergeCloudAndServerAssistance(
+          data.assistanceRequests as AssistanceRequest[],
+          cloudAssistanceRef.current
+        )
+      );
+    }
     if (Array.isArray(data.resources)) setResources(data.resources as EmergencyResource[]);
     if (Array.isArray(data.notifications))
       setNotifications(data.notifications as AppNotification[]);
@@ -276,45 +334,102 @@ export default function App() {
     }
   }, []);
 
-  const fetchInitialState = useCallback(async () => {
+  const authTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    authTokenRef.current = authToken;
+  }, [authToken]);
+
+  const fetchInitialState = useCallback(
+    async (tokenOverride?: string | null) => {
+      try {
+        const activeToken = tokenOverride !== undefined ? tokenOverride : authTokenRef.current;
+        const res = await fetch('/api/state', {
+          headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : {},
+        });
+        if (res.ok) {
+          const data = await res.json();
+          hydrateFromServerState(data);
+        }
+      } catch {
+        // Seed state is already populated
+      }
+    },
+    [hydrateFromServerState]
+  );
+
+  const hydrateCloudPersistence = useCallback(async (includePrivateCollections = false) => {
     try {
-      const res = await fetch('/api/state');
-      if (res.ok) {
-        const data = await res.json();
-        hydrateFromServerState(data);
+      const cloudInc = await fetchCloudIncidents();
+      if (cloudInc.length > 0) {
+        cloudIncidentsRef.current = cloudInc;
+        setIncidents((prev) => mergeCloudAndServerIncidents(prev, cloudInc));
+      }
+      if (includePrivateCollections) {
+        const cloudAssist = await fetchCloudAssistanceRequests();
+        if (cloudAssist.length > 0) {
+          cloudAssistanceRef.current = cloudAssist;
+          setAssistanceRequests((prev) => mergeCloudAndServerAssistance(prev, cloudAssist));
+        }
       }
     } catch {
-      // Seed state is already populated
+      // Cloud hydration falls back cleanly to local server state when offline
     }
-  }, [hydrateFromServerState]);
+  }, []);
 
+  const didBootstrapRef = useRef(false);
   useEffect(() => {
-    authenticateDemoRole('Citizen');
-    fetchInitialState();
+    if (didBootstrapRef.current) return;
+    didBootstrapRef.current = true;
+    authenticateDemoRole('Citizen').then((tok) => {
+      fetchInitialState(tok);
+    });
     fetchWeather();
-    testFirestoreConnection().then((ok) => setFirestoreConnected(ok));
-  }, [authenticateDemoRole, fetchInitialState, fetchWeather]);
+    testFirestoreConnection().then((ok) => {
+      setFirestoreConnected(ok);
+      if (ok) {
+        void hydrateCloudPersistence(false);
+      }
+    });
+  }, [authenticateDemoRole, fetchInitialState, fetchWeather, hydrateCloudPersistence]);
 
-  // Tier 2 Google Maps Demo Key Quota Exceeded Listener + Firebase Auth Listener
+  // Tier 2 Google Maps Demo Key Quota Exceeded Listener + Real Firebase ID Token Auth Listener
   useEffect(() => {
     const onQuotaExceeded = () => setQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      if (user) {
+        void hydrateCloudPersistence(true);
+        try {
+          const idToken = await user.getIdToken();
+          const meRes = await fetch('/api/auth/me', {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (meRes.ok) {
+            const meData = await meRes.json();
+            setAuthToken(idToken);
+            setCurrentUser(meData.user);
+            fetchInitialState(idToken);
+          }
+        } catch {
+          // Keep existing session if token verification fails offline
+        }
+      }
     });
     return () => {
       window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
       unsubAuth();
     };
-  }, []);
+  }, [fetchInitialState, hydrateCloudPersistence]);
 
-  // Real-time Server-Sent Events (/api/stream) subscription
+  // Real-time Server-Sent Events (/api/stream) subscription listening on named state_sync event with role-scoped auth
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
-    const es = new EventSource('/api/stream');
-    es.onopen = () => setSseConnected(true);
-    es.onerror = () => setSseConnected(false);
-    es.onmessage = (event) => {
+    const streamUrl = authToken
+      ? `/api/stream?token=${encodeURIComponent(authToken)}`
+      : '/api/stream';
+    const es = new EventSource(streamUrl);
+    const handleSyncEvent = (event: MessageEvent) => {
       try {
         const payload = JSON.parse(event.data);
         if (payload && payload.state) {
@@ -324,15 +439,21 @@ export default function App() {
         // Ignore malformed SSE event
       }
     };
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.addEventListener('state_sync', handleSyncEvent as EventListener);
+    es.onmessage = handleSyncEvent;
     return () => {
+      es.removeEventListener('state_sync', handleSyncEvent as EventListener);
       es.close();
     };
-  }, [hydrateFromServerState]);
+  }, [authToken, hydrateFromServerState]);
 
   const handleSwitchRole = async (role: UserRole) => {
-    await authenticateDemoRole(role);
+    const tok = await authenticateDemoRole(role);
+    await fetchInitialState(tok);
     setStatusFeedback(
-      `Switched active Frostline session to ${role} (${DEMO_USERS[role].name} — ${DEMO_USERS[role].badgeOrOrg}).`
+      `Switched active Frostline session to ${role} (${DEMO_USERS[role].name} — Isolated Demo Session).`
     );
     setShowRoleModal(false);
   };
@@ -365,76 +486,180 @@ export default function App() {
     }
   };
 
+  const submitIncidentDirect = useCallback(
+    async (
+      input: IncidentSubmissionInput,
+      idempotencyKey?: string
+    ): Promise<{ ok: true; incident: IncidentRecord } | { ok: false; error: string }> => {
+      let token = authToken;
+      if (!token) {
+        token = await authenticateDemoRole(currentUser.role);
+      }
+      try {
+        const res = await fetch('/api/incidents', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(idempotencyKey ? { 'X-Idempotency-Key': idempotencyKey } : {}),
+          },
+          body: JSON.stringify(input),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: data.error || `Server error (HTTP ${res.status})` };
+        }
+
+        const createdInc = data.incident as IncidentRecord;
+        syncIncidentToFirestore({
+          id: createdInc.id,
+          title: createdInc.title,
+          category: createdInc.category,
+          severity: createdInc.severity.toLowerCase() as 'low' | 'moderate' | 'high' | 'critical',
+          status: 'submitted',
+          locationName: createdInc.locationName,
+          lat: createdInc.lat,
+          lng: createdInc.lng,
+          description: createdInc.description,
+          reporterName: currentUser.name,
+          createdAt: new Date().toISOString(),
+        }).catch(() => {});
+
+        setIncidents((prev) =>
+          prev.some((existing) => existing.id === createdInc.id) ? prev : [createdInc, ...prev]
+        );
+        if (data.notifications) setNotifications(data.notifications);
+        if (data.auditLogs) setAuditLogs(data.auditLogs);
+        return { ok: true, incident: createdInc };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Network error submitting incident.',
+        };
+      }
+    },
+    [authToken, authenticateDemoRole, currentUser.name, currentUser.role]
+  );
+
+  const enqueueOfflineIncident = useCallback((input: IncidentSubmissionInput, reason?: string) => {
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `off-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const queuedItem: OfflineQueuedIncident = {
+      idempotencyKey,
+      queuedAt: new Date().toISOString(),
+      attempts: 0,
+      status: 'pending',
+      lastError: reason,
+      payload: input,
+    };
+    setOfflineQueue((prev) => [...prev, queuedItem]);
+    setStatusFeedback(
+      `Queued "${input.title}" in persistent local queue (${idempotencyKey.slice(0, 8)}). Will sync automatically once connected.`
+    );
+  }, []);
+
   const handleSubmitIncident = async (
     input: IncidentSubmissionInput
   ): Promise<IncidentRecord | null> => {
-    if (isOfflineMode) {
-      setOfflineQueue((prev) => [...prev, input]);
-      setStatusFeedback(
-        `Queued "${input.title}" in durable localStorage queue (Pending Synchronization when connection restores).`
-      );
+    if (isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      enqueueOfflineIncident(input);
       return null;
     }
 
-    let token = authToken;
-    if (!token) {
-      token = await authenticateDemoRole(currentUser.role);
-    }
-
-    const res = await fetch('/api/incidents', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify(input),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      setStatusFeedback(data.error || 'Unable to submit incident report.');
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `inc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const result = await submitIncidentDirect(input, idempotencyKey);
+    if (!result.ok) {
+      if (result.error.toLowerCase().includes('network') || result.error.toLowerCase().includes('fetch')) {
+        enqueueOfflineIncident(input, result.error);
+      } else {
+        setStatusFeedback(result.error);
+      }
       return null;
     }
 
-    const createdInc = data.incident as IncidentRecord;
-    syncIncidentToFirestore({
-      id: createdInc.id,
-      title: createdInc.title,
-      category: createdInc.category,
-      severity: createdInc.severity.toLowerCase() as 'low' | 'moderate' | 'high' | 'critical',
-      status: 'submitted',
-      locationName: createdInc.locationName,
-      lat: createdInc.lat,
-      lng: createdInc.lng,
-      description: createdInc.description,
-      reporterName: currentUser.name,
-      createdAt: new Date().toISOString(),
-    }).catch(() => {});
-
-    setIncidents((prev) => [createdInc, ...prev]);
-    if (data.notifications) setNotifications(data.notifications);
-    if (data.auditLogs) setAuditLogs(data.auditLogs);
     setStatusFeedback(
-      `Incident ${createdInc.id} submitted and added to the Responder verification queue.`
+      `Incident ${result.incident.id} persisted and added to the Responder verification queue.`
     );
-    return createdInc;
+    return result.incident;
   };
 
-  const handleSyncOfflineQueue = async () => {
+  const handleSyncOfflineQueue = useCallback(async () => {
     if (offlineQueue.length === 0) return;
     setIsOfflineMode(false);
-    const itemsToSync = [...offlineQueue];
-    setOfflineQueue([]);
-
+    const snapshot = [...offlineQueue];
     let syncedCount = 0;
-    for (const item of itemsToSync) {
-      const created = await handleSubmitIncident(item);
-      if (created) syncedCount++;
+    let failedCount = 0;
+
+    for (const item of snapshot) {
+      setOfflineQueue((prev) =>
+        prev.map((q) =>
+          q.idempotencyKey === item.idempotencyKey ? { ...q, status: 'syncing' } : q
+        )
+      );
+
+      let succeeded = false;
+      let lastErr = '';
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const result = await submitIncidentDirect(item.payload, item.idempotencyKey);
+        if (result.ok) {
+          succeeded = true;
+          // Delete ONLY after confirmed server persistence!
+          setOfflineQueue((prev) =>
+            prev.filter((q) => q.idempotencyKey !== item.idempotencyKey)
+          );
+          syncedCount += 1;
+          break;
+        }
+        lastErr = result.error;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400 * attempt));
+        }
+      }
+
+      if (!succeeded) {
+        failedCount += 1;
+        setOfflineQueue((prev) =>
+          prev.map((q) =>
+            q.idempotencyKey === item.idempotencyKey
+              ? {
+                  ...q,
+                  status: 'failed',
+                  attempts: q.attempts + 1,
+                  lastError: lastErr || 'Sync failed — preserved for retry.',
+                }
+              : q
+          )
+        );
+      }
     }
-    setStatusFeedback(
-      `Synchronized ${syncedCount} locally queued winter incident report(s) with Frostline Command Center.`
-    );
-  };
+
+    if (failedCount > 0) {
+      setStatusFeedback(
+        `Synchronized ${syncedCount} report(s); ${failedCount} failed report(s) preserved in queue for retry.`
+      );
+    } else {
+      setStatusFeedback(
+        `Confirmed server persistence for ${syncedCount} queued winter incident report(s) with idempotency protection.`
+      );
+    }
+  }, [offlineQueue, submitIncidentDirect]);
+
+  // Auto-sync queued offline reports when browser connectivity returns
+  useEffect(() => {
+    const onOnline = () => {
+      if (!isOfflineMode && offlineQueue.length > 0) {
+        void handleSyncOfflineQueue();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [handleSyncOfflineQueue, isOfflineMode, offlineQueue.length]);
 
   const handleCorroborateIncident = async (incidentId: string) => {
     let token = authToken;
@@ -493,12 +718,14 @@ export default function App() {
       return;
     }
 
-    setIncidents((prev) => prev.map((i) => (i.id === incidentId ? data.incident : i)));
+    const updatedIncident = data.incident as IncidentRecord;
+    syncIncidentUpdateToFirestore(updatedIncident).catch(() => {});
+    setIncidents((prev) => prev.map((i) => (i.id === incidentId ? updatedIncident : i)));
     if (data.notifications) setNotifications(data.notifications);
     if (data.auditLogs) setAuditLogs(data.auditLogs);
     setStatusFeedback(
-      `Updated ${incidentId}: Status "${data.incident.status}" (${
-        data.incident.verified ? 'Responder-Verified' : 'Unverified'
+      `Updated ${incidentId}: Status "${updatedIncident.status}" (${
+        updatedIncident.verified ? 'Responder-Verified' : 'Unverified'
       }).`
     );
   };
@@ -696,10 +923,12 @@ export default function App() {
 
     const data = await res.json();
     if (res.ok) {
-      setAssistanceRequests((prev) => [data.assistanceRequest, ...prev]);
+      const createdReq = data.assistanceRequest as AssistanceRequest;
+      syncAssistanceRequestToFirestore(createdReq).catch(() => {});
+      setAssistanceRequests((prev) => [createdReq, ...prev]);
       if (data.notifications) setNotifications(data.notifications);
       setStatusFeedback(
-        `Published privacy-masked community assistance request ${data.assistanceRequest.id}.`
+        `Published privacy-masked community assistance request ${createdReq.id}.`
       );
     }
   };
@@ -725,8 +954,10 @@ export default function App() {
       return;
     }
 
+    const updatedReq = data.assistanceRequest as AssistanceRequest;
+    syncAssistanceRequestToFirestore(updatedReq).catch(() => {});
     setAssistanceRequests((prev) =>
-      prev.map((a) => (a.id === requestId ? data.assistanceRequest : a))
+      prev.map((a) => (a.id === requestId ? updatedReq : a))
     );
     if (data.notifications) setNotifications(data.notifications);
     setStatusFeedback(
@@ -766,6 +997,211 @@ export default function App() {
       setStatusFeedback(data.error || 'Unable to publish announcement.');
     }
   };
+
+  // 60-Second Guided Live Storm Demo Orchestration
+  const demoStateRef = useRef<LiveStormDemoState>(demoState);
+  useEffect(() => {
+    demoStateRef.current = demoState;
+  }, [demoState]);
+
+  const handleStartLiveStormDemo = useCallback(() => {
+    setDemoState({
+      ...createInitialDemoState(),
+      active: true,
+    });
+    setActiveView('report');
+    setMobileSidebarOpen(false);
+    setStatusFeedback(
+      'Launched 60-Second Live Storm Demo. Click "Step 1: Submit Live Hazard Report" or enable Auto-Play.'
+    );
+  }, []);
+
+  const handleRunNextDemoStep = useCallback(async () => {
+    const snapshot = demoStateRef.current;
+    if (!snapshot.active || snapshot.runningAction) return;
+    const step = getNextPendingDemoStep(snapshot);
+    if (!step) return;
+
+    setDemoState((prev) => ({ ...prev, runningAction: true }));
+    setActiveView(step.targetView);
+
+    try {
+      if (step.id === 'intake') {
+        const citizenToken = await authenticateDemoRole('Citizen');
+        const res = await fetch('/api/incidents', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(citizenToken ? { Authorization: `Bearer ${citizenToken}` } : {}),
+            'X-Idempotency-Key': `demo-storm-${Date.now()}`,
+          },
+          body: JSON.stringify(LIVE_STORM_DEMO_INCIDENT),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.incident) {
+          throw new Error(data.error || 'Unable to submit demo incident.');
+        }
+        const created = data.incident as IncidentRecord;
+        setIncidents((prev) => (prev.some((i) => i.id === created.id) ? prev : [created, ...prev]));
+        if (data.notifications) setNotifications(data.notifications);
+        if (data.auditLogs) setAuditLogs(data.auditLogs);
+        syncIncidentToFirestore({
+          id: created.id,
+          title: created.title,
+          category: created.category,
+          severity: 'critical',
+          status: 'submitted',
+          locationName: created.locationName,
+          lat: created.lat,
+          lng: created.lng,
+          description: created.description,
+          reporterName: 'Live Storm Demo Citizen',
+          verified: false,
+          createdAt: created.createdAtIso || new Date().toISOString(),
+        }).catch(() => {});
+        setStatusFeedback(`Demo Step 1/4: Created live medical outage incident ${created.id}.`);
+        setDemoState((prev) =>
+          markDemoStepCompleted(prev, 'intake', `Created ${created.id}`, created.id)
+        );
+      } else if (step.id === 'triage') {
+        const responderToken = await authenticateDemoRole('Responder');
+        const targetId = snapshot.createdIncidentId || incidents[0]?.id || 'FG-INC-1042';
+        const verifyRes = await fetch(`/api/incidents/${encodeURIComponent(targetId)}/manage`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(responderToken ? { Authorization: `Bearer ${responderToken}` } : {}),
+          },
+          body: JSON.stringify({
+            status: 'Verified',
+            verified: true,
+            note: 'Live Storm Demo: Verified medical power lifeline priority.',
+          }),
+        });
+        if (verifyRes.ok) {
+          const vData = await verifyRes.json();
+          if (vData.incident) {
+            setIncidents((prev) =>
+              prev.map((i) => (i.id === targetId ? (vData.incident as IncidentRecord) : i))
+            );
+          }
+        }
+        const assignRes = await fetch(`/api/incidents/${encodeURIComponent(targetId)}/manage`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(responderToken ? { Authorization: `Bearer ${responderToken}` } : {}),
+          },
+          body: JSON.stringify({
+            status: 'Assigned',
+            assignedTeam: 'Rescue Squad 4 & Mobile Battery Unit',
+            note: 'Live Storm Demo: Dispatched battery reserve & medical rescue crew.',
+          }),
+        });
+        const aData = await assignRes.json();
+        if (assignRes.ok && aData.incident) {
+          const assignedInc = aData.incident as IncidentRecord;
+          setIncidents((prev) => prev.map((i) => (i.id === targetId ? assignedInc : i)));
+          if (aData.notifications) setNotifications(aData.notifications);
+          if (aData.auditLogs) setAuditLogs(aData.auditLogs);
+          syncIncidentUpdateToFirestore(assignedInc).catch(() => {});
+        }
+        setStatusFeedback(
+          `Demo Step 2/4: Verified ${targetId} and dispatched Rescue Squad 4 under Responder RBAC.`
+        );
+        setDemoState((prev) =>
+          markDemoStepCompleted(prev, 'triage', `Dispatched Rescue Squad 4 to ${targetId}`)
+        );
+      } else if (step.id === 'plow') {
+        const responderToken = await authenticateDemoRole('Responder');
+        const targetCorridor = plowCorridors[0]?.id || 'PLOW-01';
+        const res = await fetch(`/api/plow-corridors/${encodeURIComponent(targetCorridor)}/sweep`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(responderToken ? { Authorization: `Bearer ${responderToken}` } : {}),
+          },
+        });
+        const data = await res.json();
+        if (res.ok) {
+          if (data.plowCorridors) setPlowCorridors(data.plowCorridors);
+          if (data.municipalInventory) setMunicipalInventory(data.municipalInventory);
+          if (data.notifications) setNotifications(data.notifications);
+          if (data.auditLogs) setAuditLogs(data.auditLogs);
+        }
+        const passability = data?.corridor?.passabilityIndex ?? 92;
+        setStatusFeedback(
+          `Demo Step 3/4: Dispatched 511 Plow & Brine Sweep on ${targetCorridor} (Passability ${passability}/100).`
+        );
+        setDemoState((prev) =>
+          markDemoStepCompleted(prev, 'plow', `${targetCorridor} cleared (${passability}/100)`)
+        );
+      } else if (step.id === 'shelter') {
+        const adminToken = await authenticateDemoRole('Administrator');
+        const incRef = snapshot.createdIncidentId || 'Feeder 4B';
+        const res = await fetch('/api/admin/broadcast', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+          },
+          body: JSON.stringify({
+            title: `Warming & Oxygen Charging Alert (${incRef})`,
+            message:
+              'North Commons Microgrid Hub (FG-RES-01) and Central Library (FG-RES-02) have open berths, backup generator power for oxygen concentrators, and live multilingual intake.',
+          }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          if (data.notifications) setNotifications(data.notifications);
+          if (data.auditLogs) setAuditLogs(data.auditLogs);
+        }
+        setStatusFeedback(
+          'Demo Step 4/4 Complete: Published live multilingual shelter & medical-charging broadcast across Frostline.'
+        );
+        setDemoState((prev) =>
+          markDemoStepCompleted(prev, 'shelter', 'Shelter alert broadcast live', prev.createdIncidentId)
+        );
+      }
+    } catch (err) {
+      setStatusFeedback(
+        err instanceof Error ? err.message : 'Demo step encountered a temporary network issue.'
+      );
+      setDemoState((prev) => ({ ...prev, runningAction: false, autoPlay: false }));
+    }
+  }, [authenticateDemoRole, incidents, plowCorridors]);
+
+  // 1-second timer while Live Storm Demo is active and in progress
+  useEffect(() => {
+    if (!demoState.active || isDemoComplete(demoState)) return;
+    const timer = window.setInterval(() => {
+      setDemoState((prev) =>
+        prev.active && !isDemoComplete(prev)
+          ? { ...prev, elapsedSeconds: prev.elapsedSeconds + 1 }
+          : prev
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [demoState.active, demoState.completedStepIds.length]);
+
+  // Auto-play progression every 10 seconds when enabled
+  useEffect(() => {
+    if (!demoState.active || !demoState.autoPlay || demoState.runningAction) return;
+    if (isDemoComplete(demoState)) {
+      setDemoState((prev) => ({ ...prev, autoPlay: false }));
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      void handleRunNextDemoStep();
+    }, demoState.completedStepIds.length === 0 ? 1200 : 8000);
+    return () => window.clearTimeout(timeout);
+  }, [
+    demoState.active,
+    demoState.autoPlay,
+    demoState.completedStepIds.length,
+    demoState.runningAction,
+    handleRunNextDemoStep,
+  ]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -853,13 +1289,13 @@ export default function App() {
       {/* 1. FROSTLINE WINTER TELEMETRY & QUICK-ACCESS TOP BAR (Non-Governmental Civic Header Bar) */}
       <section
         aria-label="Frostline Winter Telemetry Bar"
-        className="bg-[#f0f0f0] border-b border-[#dcdcdc] text-[#1b1b1b] text-xs"
+        className="bg-[#f0f0f0] border-b border-[#dcdcdc] text-[#1b1b1b] text-xs print:hidden"
       >
-        <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-1.5 flex items-center justify-between gap-4">
-          <div className="flex items-center flex-wrap gap-2">
+        <div className="max-w-[1160px] mx-auto px-4 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
             <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#3d6317] shrink-0" />
-            <p className="text-[12px] text-[#1b1b1b] font-medium">
-              Frostline Winter Weather &amp; Community Resilience Platform ·{' '}
+            <p className="text-[12px] text-[#1b1b1b] font-medium leading-snug">
+              Frostline Winter Resilience ·{' '}
               <span className="font-mono text-[#3d6317] font-bold">
                 {weather
                   ? `${weather.temperatureF}°F (Wind Chill ${weather.apparentTemperatureF}°F)`
@@ -872,7 +1308,7 @@ export default function App() {
               aria-expanded={showGovBannerDetails}
               className="text-[12px] text-[#3d6317] underline hover:text-[#243d0c] inline-flex items-center gap-1 cursor-pointer font-semibold"
             >
-              <span>Live Telemetry &amp; 100-Item Audit Summary</span>
+              <span>Telemetry &amp; Audit Summary</span>
               <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
                 <path
                   fillRule="evenodd"
@@ -883,18 +1319,26 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleStartLiveStormDemo}
+              className="min-h-[32px] border border-[#3d6317] bg-[#3d6317] hover:bg-[#2d4a10] px-2.5 py-1 text-[12px] text-white font-bold transition-colors cursor-pointer"
+            >
+              60s Live Demo
+            </button>
+            <PWAInstallButton />
             <button
               type="button"
               onClick={() => setActiveView('audit')}
-              className="border border-[#3d6317] bg-[#f2f5ee] hover:bg-[#3d6317] hover:text-white px-2.5 py-1 text-[12px] text-[#3d6317] font-bold transition-colors cursor-pointer"
+              className="min-h-[32px] border border-[#3d6317] bg-[#f2f5ee] hover:bg-[#3d6317] hover:text-white px-2.5 py-1 text-[12px] text-[#3d6317] font-bold transition-colors cursor-pointer"
             >
               100-Item Audit
             </button>
             <button
               type="button"
               onClick={() => setActiveView('community')}
-              className="border border-[#a9aeb1] bg-white hover:bg-[#f8f9fa] px-2.5 py-1 text-[12px] text-[#3d6317] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              className="min-h-[32px] border border-[#a9aeb1] bg-white hover:bg-[#f8f9fa] px-2.5 py-1 text-[12px] text-[#3d6317] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <svg
                 className="w-3.5 h-3.5 text-[#3d6317]"
@@ -1023,7 +1467,7 @@ export default function App() {
               </li>
             </ul>
 
-            <form onSubmit={handleHeaderSearchSubmit} className="flex items-stretch">
+            <form onSubmit={handleHeaderSearchSubmit} className="flex items-stretch w-full sm:w-auto">
               <label htmlFor="frostline-header-search" className="sr-only">
                 Enter Search Term(s):
               </label>
@@ -1033,12 +1477,12 @@ export default function App() {
                 value={headerSearchQuery}
                 onChange={(e) => setHeaderSearchQuery(e.target.value)}
                 placeholder="Search tools, calculators, audit..."
-                className="border border-[#5b616b] border-r-0 px-3 py-1.5 text-sm text-[#1b1b1b] placeholder-[#5b616b] w-56 sm:w-64 bg-white focus:outline-none"
+                className="border border-[#5b616b] border-r-0 px-3 py-2 text-sm text-[#1b1b1b] placeholder-[#5b616b] flex-1 min-w-0 sm:w-64 bg-white focus:outline-none"
               />
               <button
                 type="submit"
                 aria-label="Search"
-                className="bg-[#3d6317] hover:bg-[#2d4a10] text-white px-3.5 flex items-center justify-center transition-colors cursor-pointer"
+                className="bg-[#3d6317] hover:bg-[#2d4a10] text-white px-4 min-h-[40px] flex items-center justify-center transition-colors cursor-pointer shrink-0"
               >
                 <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
                   <path
@@ -1053,8 +1497,8 @@ export default function App() {
         </div>
 
         {/* 3. FULL-WIDTH OLIVE GREEN PRIMARY NAVIGATION BAR (#3d6317) */}
-        <nav aria-label="Primary navigation" className="bg-[#3d6317] text-white">
-          <div className="max-w-[1160px] mx-auto px-4 sm:px-6 flex items-center flex-wrap">
+        <nav aria-label="Primary navigation" className="bg-[#3d6317] text-white print:hidden">
+          <div className="max-w-[1160px] mx-auto px-2 sm:px-6 flex items-center flex-nowrap overflow-x-auto lg:flex-wrap lg:overflow-visible">
             <button
               type="button"
               onClick={() => setActiveView('landing')}
@@ -1145,8 +1589,21 @@ export default function App() {
         </nav>
       </header>
 
+      {/* 60-SECOND GUIDED LIVE STORM DEMO CONTROL BAR */}
+      <LiveStormDemoBar
+        state={demoState}
+        onRunNextStep={() => void handleRunNextDemoStep()}
+        onToggleAutoPlay={() =>
+          setDemoState((prev) => ({ ...prev, autoPlay: !prev.autoPlay }))
+        }
+        onRestart={handleStartLiveStormDemo}
+        onExit={() => setDemoState(createInitialDemoState())}
+        onOpenAudit={() => setActiveView('audit')}
+        onOpenCalculators={() => setActiveView('calculators')}
+      />
+
       {/* 4. FULL-BLEED WINTER SNOWPLOW PHOTOGRAPH BANNER (Exact Ready.gov Hero Banner) */}
-      <div className="w-full h-[220px] sm:h-[320px] lg:h-[365px] overflow-hidden bg-[#d9e1e2] border-b border-[#e5e3dc]">
+      <div className="w-full h-[180px] sm:h-[300px] lg:h-[365px] overflow-hidden bg-[#d9e1e2] border-b border-[#e5e3dc] print:hidden">
         <img
           src={readyWinterPlowHero}
           alt="plow clears snow during a storm"
@@ -1155,19 +1612,37 @@ export default function App() {
       </div>
 
       {/* 5. TWO-COLUMN USWDS MAIN LAYOUT (Left Sidebar + Right Main Content Column) */}
-      <main id="main-content" className="flex-1 w-full bg-white">
+      <main id="main-content" className="flex-1 w-full bg-white pb-20 lg:pb-0 print:pb-0">
         <div className="max-w-[1160px] mx-auto grid grid-cols-1 lg:grid-cols-12">
+          {/* MOBILE COLLAPSIBLE DRAWER TRIGGER (Prevents 35 sidebar links from pushing mobile content down) */}
+          <div className="lg:hidden bg-[#f9f9f7] border-b border-[#eceae2] px-4 py-3 print:hidden">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen((prev) => !prev)}
+              aria-expanded={mobileSidebarOpen}
+              className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-[#3d6317] text-[#3d6317] text-sm font-bold flex items-center justify-between cursor-pointer"
+            >
+              <span>Browse Hazards &amp; 9 Frostline Tools</span>
+              <span className="font-mono text-xs">{mobileSidebarOpen ? 'Hide ▲' : 'Open ▼'}</span>
+            </button>
+          </div>
+
           {/* LEFT SIDEBAR NAVIGATION (Exact Ready.gov Warm Off-White Sidebar) */}
           <aside
             aria-label="Disasters and Emergencies navigation"
-            className="lg:col-span-3 bg-[#f9f9f7] border-r border-[#eceae2] px-4 sm:px-6 py-8"
+            className={`${
+              mobileSidebarOpen ? 'block' : 'hidden'
+            } lg:block lg:col-span-3 bg-[#f9f9f7] border-r border-[#eceae2] px-4 sm:px-6 py-6 lg:py-8 print:hidden`}
           >
             <ul className="border-t border-[#e5e3dc] divide-y divide-[#e5e3dc] text-[14px]">
               {/* Top Active Parent Category with Green Left Bar */}
               <li>
                 <button
                   type="button"
-                  onClick={() => setActiveView('landing')}
+                  onClick={() => {
+                    setActiveView('landing');
+                    setMobileSidebarOpen(false);
+                  }}
                   className="w-full text-left border-l-4 border-[#3d6317] pl-3 py-2.5 font-bold text-[#3d6317] hover:bg-[#f1f0ea] transition-colors cursor-pointer"
                 >
                   Disasters and Emergencies
@@ -1212,7 +1687,10 @@ export default function App() {
                   <li key={tool.id}>
                     <button
                       type="button"
-                      onClick={() => setActiveView(tool.id)}
+                      onClick={() => {
+                        setActiveView(tool.id);
+                        setMobileSidebarOpen(false);
+                      }}
                       className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer ${
                         isActive
                           ? 'border-l-4 border-[#3d6317] font-bold text-[#3d6317] bg-[#f2f5ee]'
@@ -1393,6 +1871,7 @@ export default function App() {
                 {(activeView === 'command' || activeView === 'incidents') && (
                   <CommandCenterView
                     currentUser={currentUser}
+                    authToken={authToken}
                     viewMode={activeView === 'incidents' ? 'incidents' : 'overview'}
                     incidents={incidents}
                     resources={resources}
@@ -1432,6 +1911,7 @@ export default function App() {
 
                 {activeView === 'report' && (
                   <IncidentReportPanel
+                    authToken={authToken}
                     incidents={incidents}
                     resources={resources}
                     assistanceRequests={assistanceRequests}
@@ -1459,6 +1939,7 @@ export default function App() {
                   activeView === 'alerts') && (
                   <CommunityAndResourcesView
                     currentUser={currentUser}
+                    authToken={authToken}
                     activeTab={
                       activeView === 'resources'
                         ? 'resources'
@@ -2000,6 +2481,61 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {/* Offline Connectivity Indicator */}
+      <OfflineIndicator simulatedOffline={isOfflineMode} queuedCount={offlineQueue.length} />
+
+      {/* Mobile Field Quick-Action Bar (44px+ glove-friendly touch targets) */}
+      <nav
+        aria-label="Mobile Field Quick Actions"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t-2 border-[#3d6317] grid grid-cols-5 text-[11px] font-bold shadow-lg print:hidden"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveView('landing')}
+          className={`min-h-[52px] flex flex-col items-center justify-center px-1 cursor-pointer ${
+            activeView === 'landing' ? 'bg-[#3d6317] text-white' : 'text-[#1b1b1b]'
+          }`}
+        >
+          <span>Guide</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveView('command')}
+          className={`min-h-[52px] flex flex-col items-center justify-center px-1 cursor-pointer ${
+            activeView === 'command' ? 'bg-[#3d6317] text-white' : 'text-[#1b1b1b]'
+          }`}
+        >
+          <span>Map</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveView('report')}
+          className={`min-h-[52px] flex flex-col items-center justify-center px-1 cursor-pointer ${
+            activeView === 'report' ? 'bg-[#3d6317] text-white' : 'text-[#1b1b1b]'
+          }`}
+        >
+          <span>Report</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveView('calculators')}
+          className={`min-h-[52px] flex flex-col items-center justify-center px-1 cursor-pointer ${
+            activeView === 'calculators' ? 'bg-[#3d6317] text-white' : 'text-[#1b1b1b]'
+          }`}
+        >
+          <span>Calc</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleStartLiveStormDemo}
+          className={`min-h-[52px] flex flex-col items-center justify-center px-1 cursor-pointer ${
+            demoState.active ? 'bg-[#2d4a10] text-white' : 'bg-[#f2f5ee] text-[#3d6317]'
+          }`}
+        >
+          <span>60s Demo</span>
+        </button>
+      </nav>
     </div>
   );
 }

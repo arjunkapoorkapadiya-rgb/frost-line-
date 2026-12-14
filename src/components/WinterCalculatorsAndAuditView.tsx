@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   assessFrostbiteRisk,
   calculateClothingInsulationClo,
@@ -9,6 +9,19 @@ import {
   predictPipeFreezeRisk,
   RoofSnowLoadInput,
 } from '../utils/winterPhysics';
+
+interface SystemVerifyCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+interface SystemVerifyReport {
+  checkedAt: string;
+  allPassed: boolean;
+  checks: SystemVerifyCheck[];
+}
 
 interface WinterCalculatorsAndAuditViewProps {
   activeSubTab: 'calculators' | 'audit';
@@ -618,9 +631,9 @@ export const HUNDRED_AUDIT_ITEMS: AuditLedgerItem[] = [
     id: 65,
     code: '#065',
     category: 'Geospatial, Triage & 3D Plow',
-    title: 'Tamper-Evident FNV-1a Cryptographic Audit Chain Verifier',
+    title: 'Tamper-Evident FIPS 180-4 SHA-256 Cryptographic Audit Chain Verifier',
     detail:
-      'Verifies hash-linked integrity across all dispatch and triage events with a 1-click verification banner.',
+      'Verifies real SHA-256 hash-linked integrity across all persisted dispatch, triage, and security events via /api/audit/verify.',
     targetView: 'command',
   },
   {
@@ -908,9 +921,9 @@ export const HUNDRED_AUDIT_ITEMS: AuditLedgerItem[] = [
     id: 97,
     code: '#097',
     category: 'Lifelines, AI & Test Suite',
-    title: 'Server-Verified HMAC Bearer Token Role-Based Access Control (RBAC)',
+    title: 'Server-Verified Firebase RS256 & Isolated HMAC-SHA256 Session RBAC',
     detail:
-      'Enforces Citizen, Volunteer, Responder, and Administrator permissions on server endpoints using signed HMAC tokens.',
+      'Verifies Google Firebase ID tokens via RS256 X.509 certificates and isolates revocable demo role sessions with strict server-side RBAC.',
     targetView: 'command',
   },
   {
@@ -1022,9 +1035,36 @@ export const WinterCalculatorsAndAuditView: React.FC<WinterCalculatorsAndAuditVi
   >('exterior_uninsulated');
   const [cabinetsOpen, setCabinetsOpen] = useState<boolean>(true);
 
-  // Audit Filter State
+  // Audit Filter & Live Runtime Verification State
   const [auditCategory, setAuditCategory] = useState<string>('All');
   const [auditSearch, setAuditSearch] = useState<string>('');
+  const [systemVerify, setSystemVerify] = useState<SystemVerifyReport | null>(null);
+  const [systemVerifyError, setSystemVerifyError] = useState<string | null>(null);
+  const [verifyingSystem, setVerifyingSystem] = useState<boolean>(false);
+
+  const runLiveSystemVerify = async () => {
+    setVerifyingSystem(true);
+    setSystemVerifyError(null);
+    try {
+      const res = await fetch('/api/system/verify');
+      const data = await res.json();
+      if (!res.ok) {
+        setSystemVerifyError(data.error || 'System verification endpoint returned an error.');
+      } else {
+        setSystemVerify(data as SystemVerifyReport);
+      }
+    } catch {
+      setSystemVerifyError('Unable to reach /api/system/verify while offline.');
+    } finally {
+      setVerifyingSystem(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSubTab === 'audit') {
+      runLiveSystemVerify();
+    }
+  }, [activeSubTab]);
 
   const frostbiteEval = useMemo(
     () => assessFrostbiteRisk(wcTempF, wcWindMph),
@@ -1411,7 +1451,12 @@ export const WinterCalculatorsAndAuditView: React.FC<WinterCalculatorsAndAuditVi
                     : 'bg-[#f2f5ee] border-[#3d6317] text-[#1b1b1b]'
                 }`}
               >
-                <strong>{roofEval.riskTier}:</strong> {roofEval.advisory}
+                <div>
+                  <strong>{roofEval.riskTier}:</strong> {roofEval.advisory}
+                </div>
+                <div className="mt-1 text-[11px] font-normal text-[#5b616b]">
+                  Limitation: {roofEval.methodology.limitations[0]}
+                </div>
               </div>
             </section>
           </div>
@@ -1537,12 +1582,15 @@ export const WinterCalculatorsAndAuditView: React.FC<WinterCalculatorsAndAuditVi
 
               <div
                 className={`p-3 text-xs border-l-4 ${
-                  !generatorEval.isCoDistanceSafe || generatorEval.isOverloaded
+                  !generatorEval.valid || !generatorEval.isCoDistanceSafe || generatorEval.isOverloaded
                     ? 'bg-[#fbf3f4] border-[#c31c2e] text-[#c31c2e] font-bold'
                     : 'bg-[#f2f5ee] border-[#3d6317] text-[#1b1b1b]'
                 }`}
               >
-                {generatorEval.advisory}
+                <div>{generatorEval.validationError || generatorEval.advisory}</div>
+                <div className="mt-1 text-[11px] font-normal text-[#5b616b]">
+                  Limitation: {generatorEval.methodology.limitations[0]}
+                </div>
               </div>
             </section>
 
@@ -1640,11 +1688,14 @@ export const WinterCalculatorsAndAuditView: React.FC<WinterCalculatorsAndAuditVi
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] font-sans text-[#3d4551]">Heat Survival Window</div>
+                  <div className="text-[11px] font-sans text-[#3d4551]">Illustrative Fuel Window</div>
                   <div className="text-lg font-bold text-[#3d6317]">
-                    {vehicleEval.estimatedSurvivalRuntimeHours} hrs
+                    {vehicleEval.illustrativeFuelRuntimeHours} hrs
                   </div>
                 </div>
+              </div>
+              <div className="p-2.5 bg-[#f9f9f7] border-l-4 border-[#946300] text-[11px] text-[#3d4551]">
+                <strong>CO &amp; Model Note:</strong> {vehicleEval.methodology.limitations[0]}
               </div>
 
               <div className="space-y-1.5 text-xs">
@@ -1863,7 +1914,7 @@ export const WinterCalculatorsAndAuditView: React.FC<WinterCalculatorsAndAuditVi
                 <div>
                   <div className="text-[11px] font-sans text-[#3d4551]">Freeze Window</div>
                   <div className="text-lg font-bold text-[#c31c2e]">
-                    {pipeEval.hoursToIceNucleation ? `${pipeEval.hoursToIceNucleation} hrs` : 'Safe'}
+                    {pipeEval.hoursToIceNucleation ? `${pipeEval.hoursToIceNucleation} hrs` : 'Monitor'}
                   </div>
                 </div>
                 <div>
@@ -1881,7 +1932,12 @@ export const WinterCalculatorsAndAuditView: React.FC<WinterCalculatorsAndAuditVi
                     : 'bg-[#f2f5ee] border-[#3d6317] text-[#1b1b1b]'
                 }`}
               >
-                <strong>{pipeEval.riskTier}:</strong> {pipeEval.advisory}
+                <div>
+                  <strong>{pipeEval.riskTier}:</strong> {pipeEval.advisory}
+                </div>
+                <div className="mt-1 text-[11px] font-normal text-[#5b616b]">
+                  Limitation: {pipeEval.methodology.limitations[0]}
+                </div>
               </div>
             </section>
           </div>
@@ -1889,12 +1945,64 @@ export const WinterCalculatorsAndAuditView: React.FC<WinterCalculatorsAndAuditVi
       ) : (
         /* PAGE 09: 100-ITEM ENGINEERING & UI/UX AUDIT LEDGER */
         <div className="space-y-6">
+          {/* Live Execution-Based Runtime Verification Banner */}
+          <div
+            data-testid="live-system-verify-panel"
+            className="border border-[#d6d7d9] bg-white p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e5e3dc] pb-2.5">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-[#3d6317]">
+                  Live Runtime Verification · /api/system/verify
+                </div>
+                <div className="text-xs text-[#3d4551] mt-0.5">
+                  Execution-backed checks against server persistence, SHA-256 audit chain, auth verifier, and live weather provenance.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={runLiveSystemVerify}
+                disabled={verifyingSystem}
+                className="px-3 py-1.5 text-xs font-bold border border-[#3d6317] text-[#3d6317] hover:bg-[#3d6317] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {verifyingSystem ? 'Verifying...' : 'Re-Run Live Checks'}
+              </button>
+            </div>
+            {systemVerifyError && (
+              <div className="p-2.5 bg-[#fbf3f4] border-l-4 border-[#c31c2e] text-xs text-[#c31c2e]">
+                {systemVerifyError}
+              </div>
+            )}
+            {systemVerify && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {systemVerify.checks.map((chk) => (
+                  <div
+                    key={chk.id}
+                    className={`p-2.5 border ${
+                      chk.passed
+                        ? 'bg-[#f2f5ee] border-[#3d6317]/40'
+                        : 'bg-[#fbf3f4] border-[#c31c2e]/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-mono text-[11px] font-bold">
+                      <span className="text-[#1b1b1b]">{chk.label}</span>
+                      <span className={chk.passed ? 'text-[#3d6317]' : 'text-[#c31c2e]'}>
+                        {chk.passed ? 'PASS' : 'CHECK'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#3d4551] mt-1">{chk.detail}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Summary Banner */}
           <div className="grid grid-cols-2 sm:grid-cols-5 border border-[#d6d7d9] bg-[#f9f9f7] divide-y sm:divide-y-0 sm:divide-x divide-[#d6d7d9]">
             <div className="p-4">
-              <div className="text-xs text-[#3d4551]">Total Audit Items</div>
+              <div className="text-xs text-[#3d4551]">Catalog Items</div>
               <div className="text-2xl font-bold font-mono text-[#3d6317] mt-1">100 / 100</div>
-              <div className="text-[11px] text-[#3d4551]">Verified &amp; Live</div>
+              <div className="text-[11px] text-[#3d4551]">Historical Changelog</div>
             </div>
             <div className="p-4">
               <div className="text-xs text-[#3d4551]">Legal &amp; Gov Removal</div>

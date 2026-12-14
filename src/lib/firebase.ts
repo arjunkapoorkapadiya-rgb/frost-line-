@@ -9,19 +9,53 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  FirestoreSettings,
   doc,
+  getDoc,
+  getDocs,
   getDocFromServer,
   setDoc,
+  updateDoc,
   collection,
   onSnapshot,
   query,
   orderBy,
+  where,
   limit,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  CloudAssistanceDoc,
+  CloudIncidentDoc,
+  mapAssistanceToCloudPayload,
+  mapIncidentToCloudPayload,
+} from '../utils/cloudSync';
+import { AssistanceRequest, IncidentRecord } from '../utils/frostguardLogic';
+
+type FirestoreTransportSettings = FirestoreSettings & {
+  useFetchStreams?: boolean;
+};
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+// Disable FetchXmlHttp streaming in @firebase/webchannel-wrapper so Firestore
+// uses standard XMLHttpRequest transport instead of aborting Fetch ReadableStreams
+// with an uncaught AbortError ("signal is aborted without reason") on stream close.
+const firestoreSettings: FirestoreTransportSettings = {
+  experimentalAutoDetectLongPolling: true,
+  useFetchStreams: false,
+};
+
+function createFirestoreInstance() {
+  try {
+    return initializeFirestore(app, firestoreSettings, firebaseConfig.firestoreDatabaseId);
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -95,14 +129,21 @@ export async function signInWithGooglePopup(): Promise<User | null> {
     const result = await signInWithPopup(auth, googleProvider);
     const user = result.user;
     if (user) {
-      const defaultRole = user.email === 'chinmaylahoti33@gmail.com' ? 'administrator' : 'citizen';
+      const userRef = doc(db, 'users', user.uid);
+      const existingSnap = await getDoc(userRef);
+      const existingRole = existingSnap.exists() ? existingSnap.data()?.role : null;
+      const resolvedRole =
+        existingRole ||
+        (user.email === 'chinmaylahoti33@gmail.com' && user.emailVerified
+          ? 'administrator'
+          : 'citizen');
       await setDoc(
-        doc(db, 'users', user.uid),
+        userRef,
         {
           uid: user.uid,
-          name: user.displayName || user.email?.split('@')[0] || 'FROSTGUARD Operator',
-          email: user.email || 'operator@frostguard.org',
-          role: defaultRole,
+          name: (user.displayName || user.email?.split('@')[0] || 'Frostline Operator').slice(0, 80),
+          email: user.email || 'operator@frostline.org',
+          role: resolvedRole,
           district: 'Minneapolis Metro Sector',
           updatedAt: new Date().toISOString(),
         },
@@ -120,6 +161,29 @@ export async function signOutFirebase(): Promise<void> {
   await firebaseSignOut(auth);
 }
 
+export async function fetchCloudIncidents(): Promise<CloudIncidentDoc[]> {
+  const path = 'incidents';
+  try {
+    const q = query(
+      collection(db, path),
+      where('status', 'in', [
+        'submitted',
+        'under_review',
+        'verified',
+        'assigned',
+        'in_progress',
+        'resolved',
+      ]),
+      limit(50)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((d) => d.data() as CloudIncidentDoc);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return [];
+  }
+}
+
 export async function syncIncidentToFirestore(incident: {
   id: string;
   title: string;
@@ -131,12 +195,14 @@ export async function syncIncidentToFirestore(incident: {
   lng: number;
   description: string;
   reporterName?: string;
+  verified?: boolean;
+  assignedTeam?: string;
   createdAt: string;
 }): Promise<boolean> {
   if (!auth.currentUser) return false;
   const path = `incidents/${incident.id}`;
   try {
-    await setDoc(doc(db, 'incidents', incident.id), {
+    const docPayload: Record<string, unknown> = {
       id: incident.id.slice(0, 40),
       title: incident.title.slice(0, 140),
       category: incident.category.slice(0, 60),
@@ -148,7 +214,89 @@ export async function syncIncidentToFirestore(incident: {
       description: incident.description.slice(0, 1200),
       reporterId: auth.currentUser.uid,
       reporterName: (incident.reporterName || auth.currentUser.displayName || 'Field Reporter').slice(0, 80),
+      verified: Boolean(incident.verified),
       createdAt: incident.createdAt.slice(0, 40),
+    };
+    if (incident.assignedTeam && incident.assignedTeam.trim()) {
+      docPayload.assignedTeam = incident.assignedTeam.trim().slice(0, 80);
+    }
+    await setDoc(doc(db, 'incidents', incident.id), docPayload);
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return false;
+  }
+}
+
+export async function syncIncidentUpdateToFirestore(incident: IncidentRecord): Promise<boolean> {
+  if (!auth.currentUser) return false;
+  const path = `incidents/${incident.id}`;
+  try {
+    const ref = doc(db, 'incidents', incident.id);
+    const snap = await getDoc(ref);
+    const mapped = mapIncidentToCloudPayload(
+      incident,
+      auth.currentUser.uid,
+      auth.currentUser.displayName || undefined
+    );
+    if (!snap.exists()) {
+      await setDoc(ref, mapped);
+      return true;
+    }
+    const patch: Record<string, unknown> = {
+      status: mapped.status,
+      severity: mapped.severity,
+      verified: mapped.verified,
+    };
+    if (mapped.assignedTeam) {
+      patch.assignedTeam = mapped.assignedTeam;
+    }
+    await updateDoc(ref, patch);
+    return true;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+    return false;
+  }
+}
+
+export async function fetchCloudAssistanceRequests(): Promise<CloudAssistanceDoc[]> {
+  if (!auth.currentUser) return [];
+  const path = 'assistanceRequests';
+  try {
+    const q = query(
+      collection(db, path),
+      where('requesterUid', '==', auth.currentUser.uid),
+      limit(50)
+    );
+    const snapshot = await getDocs(q);
+    return snapshot.docs.map((d) => d.data() as CloudAssistanceDoc);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+    return [];
+  }
+}
+
+export async function syncAssistanceRequestToFirestore(
+  request: AssistanceRequest
+): Promise<boolean> {
+  if (!auth.currentUser) return false;
+  const path = `assistanceRequests/${request.id}`;
+  try {
+    const payload = mapAssistanceToCloudPayload(request, auth.currentUser.uid);
+    const ref = doc(db, 'assistanceRequests', request.id);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, payload);
+      return true;
+    }
+    await updateDoc(ref, {
+      status: payload.status,
+      ...(payload.assignedVolunteerName
+        ? {
+            assignedVolunteerUid: auth.currentUser.uid,
+            assignedVolunteerName: payload.assignedVolunteerName,
+          }
+        : {}),
     });
     return true;
   } catch (err) {

@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "FROSTGUARD operator, responder, volunteer, or citizen profile",
+      "description": "Frostline operator, responder, volunteer, or citizen profile",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "description": "Firebase Auth UID" },
@@ -11,7 +11,7 @@
         "role": {
           "type": "string",
           "enum": ["citizen", "responder", "volunteer", "administrator"],
-          "description": "Operational role in FROSTGUARD"
+          "description": "Operational role in Frostline"
         },
         "district": { "type": "string", "description": "Assigned municipal winter district" },
         "updatedAt": { "type": "string", "description": "ISO timestamp" }
@@ -20,10 +20,10 @@
     },
     "WinterIncident": {
       "title": "WinterIncident",
-      "description": "Reported winter emergency incident in FROSTGUARD",
+      "description": "Reported winter emergency incident in Frostline",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "description": "Unique incident ID (e.g. FG-2041)" },
+        "id": { "type": "string", "description": "Unique incident ID (e.g. FG-INC-2041)" },
         "title": { "type": "string", "description": "Concise incident title" },
         "category": { "type": "string", "description": "Winter hazard category" },
         "severity": {
@@ -36,12 +36,14 @@
           "enum": ["submitted", "under_review", "verified", "assigned", "in_progress", "resolved"],
           "description": "Operational verification and dispatch status"
         },
-        "locationName": { "type": "string", "description": "Street intersection or landmark" },
+        "locationName": { "type": "string", "description": "Privacy-masked street intersection or 100-block landmark" },
         "lat": { "type": "number", "description": "Latitude" },
         "lng": { "type": "number", "description": "Longitude" },
         "description": { "type": "string", "description": "Detailed hazard report" },
-        "reporterId": { "type": "string", "description": "UID or demo ID of reporter" },
+        "reporterId": { "type": "string", "description": "Authenticated Firebase UID of reporter" },
         "reporterName": { "type": "string", "description": "Display name of reporter" },
+        "verified": { "type": "boolean", "description": "Responder verification flag" },
+        "assignedTeam": { "type": "string", "description": "Dispatched responder or plow unit" },
         "createdAt": { "type": "string", "description": "ISO submission timestamp" }
       },
       "required": ["id", "title", "category", "severity", "status", "locationName", "lat", "lng", "description", "reporterId", "createdAt"]
@@ -64,10 +66,11 @@
           "enum": ["open", "matched", "in_progress", "completed"],
           "description": "Volunteer fulfillment state"
         },
-        "locationName": { "type": "string", "description": "Address or sector" },
+        "locationName": { "type": "string", "description": "Privacy-masked 100-block location" },
         "notes": { "type": "string", "description": "Special instructions or vulnerability notes" },
-        "requesterUid": { "type": "string", "description": "UID of requester" },
-        "assignedVolunteerName": { "type": "string", "description": "Matched volunteer name" },
+        "requesterUid": { "type": "string", "description": "Authenticated Firebase UID of requester" },
+        "assignedVolunteerUid": { "type": "string", "description": "Authenticated Firebase UID of matched volunteer" },
+        "assignedVolunteerName": { "type": "string", "description": "Matched volunteer display name" },
         "createdAt": { "type": "string", "description": "ISO timestamp" }
       },
       "required": ["id", "residentName", "category", "urgency", "status", "locationName", "notes", "requesterUid", "createdAt"]
@@ -76,7 +79,7 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Authenticated FROSTGUARD user profiles and role records"
+      "description": "Authenticated Frostline user profiles and role records"
     },
     "/incidents/{incidentId}": {
       "schema": { "$ref": "#/entities/WinterIncident" },
